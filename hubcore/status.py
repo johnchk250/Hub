@@ -34,6 +34,118 @@ def _watcher_pid():
     return None
 
 
+def _conduit_transfer_index(limit_per_peer=5):
+    """Map peer_id -> {last_sync: datetime, files: [...]} from Conduit's
+    transfer_history.db (read-only; Conduit owns the file)."""
+    db = Path(os.environ.get("APPDATA", "")) / "Conduit" / "transfer_history.db"
+    index = {}
+    if not db.exists():
+        return index
+    try:
+        import sqlite3
+        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=0.5)
+        try:
+            rows = con.execute(
+                "SELECT peer_id, kind, direction, display_name, size_bytes, completed_at"
+                " FROM receipts WHERE status = 'completed' AND completed_at IS NOT NULL"
+                " ORDER BY started_at DESC LIMIT 200"
+            ).fetchall()
+        finally:
+            con.close()
+    except Exception:
+        return index
+    for peer_id, kind, direction, name, size, completed_ms in rows:
+        entry = index.setdefault(peer_id, {"last_sync": None, "files": [], "seen": set()})
+        completed_dt = datetime.fromtimestamp(completed_ms / 1000)
+        if kind == "folderSync" and entry["last_sync"] is None:
+            entry["last_sync"] = completed_dt
+        # the same file can arrive twice (ad-hoc + folderSync receipts); keep newest
+        if len(entry["files"]) < limit_per_peer and name not in entry["seen"]:
+            entry["seen"].add(name)
+            entry["files"].append({
+                "name": name,
+                "size": util.human_size(size),
+                "age": util.human_age(completed_dt),
+                "direction": direction,
+            })
+    return index
+
+
+def _conduit_devices():
+    conduit_cfg_path = Path(os.environ.get("APPDATA", "")) / "Conduit" / "config.json"
+    if not conduit_cfg_path.exists():
+        return []
+    try:
+        import json
+        cfg = json.loads(conduit_cfg_path.read_text(encoding="utf-8"))
+        peers = cfg.get("pairedPeers", [])
+        snapshots = cfg.get("deviceStatusSnapshots", {})
+        folder_pairs = cfg.get("folderPairs", [])
+
+        devices = []
+        transfers = _conduit_transfer_index()
+        for peer in peers:
+            dev_id = peer.get("deviceId")
+            snap = snapshots.get(dev_id, {})
+            pairs_count = sum(1 for fp in folder_pairs if fp.get("peerDeviceId") == dev_id)
+
+            conn_at = snap.get("connectedAt")
+            disc_at = snap.get("lastDisconnectedAt")
+            rec_at = snap.get("statusReceivedAt") or snap.get("lastSeenAt")
+
+            last_seen_dt = None
+            last_seen_str = "never"
+            if rec_at:
+                try:
+                    last_seen_dt = datetime.fromisoformat(rec_at)
+                    last_seen_str = util.human_age(last_seen_dt)
+                except Exception:
+                    last_seen_str = "recent"
+
+            is_connected = False
+            if conn_at and (not disc_at or conn_at > disc_at):
+                # Conduit persists status snapshots only on change, so a stale
+                # lastSeenAt does not mean disconnected; trust the connect/
+                # disconnect events (24h guard for unclean shutdowns).
+                if last_seen_dt:
+                    diff_sec = (datetime.now() - last_seen_dt).total_seconds()
+                    is_connected = diff_sec < 86400
+                else:
+                    is_connected = True
+
+            bat_pct = snap.get("batteryPct")
+            power_state = snap.get("powerState", "unknown")
+
+            avail_bytes = snap.get("storageAvailableBytes")
+            total_bytes = snap.get("storageTotalBytes")
+            storage_free_gb = round(avail_bytes / (1024**3), 1) if avail_bytes else None
+            storage_total_gb = round(total_bytes / (1024**3), 1) if total_bytes else None
+
+            health = snap.get("conduitHealth", {})
+            sync_info = transfers.get(dev_id, {})
+
+            devices.append({
+                "device_id": dev_id,
+                "name": peer.get("name", "Android Phone"),
+                "platform": peer.get("platform", "android"),
+                "connected": is_connected,
+                "battery_pct": bat_pct,
+                "power_state": power_state,
+                "storage_free_gb": storage_free_gb,
+                "storage_total_gb": storage_total_gb,
+                "folder_pairs_count": pairs_count,
+                "power_saver": health.get("powerSaverMode", False),
+                "battery_opt_warning": health.get("batteryOptimizationWarning", False),
+                "service_running": health.get("isServiceRunning", True),
+                "last_seen": last_seen_str,
+                "last_sync": util.human_age(sync_info.get("last_sync")),
+                "recent_files": sync_info.get("files", []),
+            })
+        return devices
+    except Exception:
+        return []
+
+
 def print_status():
     cfg = config.load()
     print(f"Hub status - {datetime.now():%Y-%m-%d %H:%M}")
@@ -63,6 +175,15 @@ def print_status():
     watcher = _watcher_pid()
     print(f"watcher: {'running' if watcher else 'NOT RUNNING'}"
           + (f" (pid {watcher})" if watcher else "  ->  run: hub watch install"))
+    devices = _conduit_devices()
+    if devices:
+        print("-" * 60)
+        for dev in devices:
+            status_text = "Connected" if dev["connected"] else f"Last seen {dev['last_seen']}"
+            bat = f"{dev['battery_pct']}% ({dev['power_state']})" if dev['battery_pct'] is not None else "No battery data"
+            stor = f"{dev['storage_free_gb']} GB free / {dev['storage_total_gb']} GB" if dev['storage_free_gb'] is not None else ""
+            synced = "" if dev["last_sync"] == "never" else f" \u00b7 synced {dev['last_sync']}"
+            print(f"device:   {dev['name']} [{status_text}] \u00b7 {bat}" + (f" \u00b7 {stor}" if stor else "") + synced)
 
 
 def status_json():
@@ -86,6 +207,7 @@ def status_json():
         }
     data["health_pending"] = healthsync.scan(save_index=True)
     data["health_ignored"] = healthsync.ignored_entries()
+    data["conduit_devices"] = _conduit_devices()
     return data
 
 

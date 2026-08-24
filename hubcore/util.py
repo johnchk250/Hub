@@ -106,6 +106,18 @@ def file_signature(path):
     return f"{st.st_size}:{st.st_mtime_ns}"
 
 
+def human_size(num):
+    size = float(num or 0)
+    unit = "B"
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024 or unit == "TB":
+            break
+        size /= 1024
+    if unit == "B":
+        return f"{int(size)} B"
+    return f"{size:.1f} {unit}"
+
+
 def human_age(dt):
     if dt is None:
         return "never"

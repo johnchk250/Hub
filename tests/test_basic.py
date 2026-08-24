@@ -41,6 +41,20 @@ class TestHub(unittest.TestCase):
         self.assertIn("tasks", cfg["projects"]["conduit"])
         self.assertIn("build", cfg["projects"]["conduit"]["tasks"])
 
+    def test_status_json_with_devices(self):
+        from hubcore import status
+        st = status.status_json()
+        self.assertIn("projects", st)
+        self.assertIn("conduit_devices", st)
+        self.assertIsInstance(st["conduit_devices"], list)
+        for dev in st["conduit_devices"]:
+            self.assertIn("last_sync", dev)
+            self.assertIsInstance(dev["recent_files"], list)
+            for f in dev["recent_files"]:
+                self.assertIn("name", f)
+                self.assertIn("size", f)
+                self.assertIn("age", f)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
