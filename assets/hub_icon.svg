@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hub app icon source.
+     Teal rounded tile + white hub-and-spoke "control center" motif.
+     Regenerate the shipped .ico with: python tools/make_icon.py
+     (the raster generator is the source of truth; this SVG is for docs/edits). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="teal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#56ddc1"/>
+      <stop offset="1" stop-color="#0f8071"/>
+    </linearGradient>
+  </defs>
+  <rect x="20" y="20" width="216" height="216" rx="46" ry="46" fill="url(#teal)"/>
+  <g fill="none" stroke="#fcfdfb" stroke-width="15" stroke-linecap="round">
+    <line x1="128" y1="128" x2="128" y2="51"/>
+    <line x1="128" y1="128" x2="195" y2="90"/>
+    <line x1="128" y1="128" x2="195" y2="166"/>
+    <line x1="128" y1="128" x2="128" y2="205"/>
+    <line x1="128" y1="128" x2="61" y2="166"/>
+    <line x1="128" y1="128" x2="61" y2="90"/>
+  </g>
+  <g fill="#fcfdfb">
+    <circle cx="128" cy="128" r="22"/>
+    <circle cx="128" cy="51"  r="16"/>
+    <circle cx="195" cy="90"  r="16"/>
+    <circle cx="195" cy="166" r="16"/>
+    <circle cx="128" cy="205" r="16"/>
+    <circle cx="61"  cy="166" r="16"/>
+    <circle cx="61"  cy="90"  r="16"/>
+  </g>
+</svg>

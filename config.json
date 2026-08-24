@@ -1,0 +1,76 @@
+{
+  "variables": {
+    "DEV_ROOT": "D:\\Developer",
+    "MEGA_ROOT": "D:\\Documents\\MEGA\\Documents",
+    "APPS_ROOT": "D:\\Developer\\Apps"
+  },
+  "projects": {
+    "conduit": {
+      "path": "${DEV_ROOT}\\Projects\\Conduit Synced",
+      "type": "flutter",
+      "deploy_dir": "${APPS_ROOT}\\Release",
+      "deploy_exe": "conduit.exe",
+      "build_output": "build\\windows\\x64\\runner\\Release",
+      "tasks": {
+        "build": "flutter build windows --release",
+        "build:apk": "flutter build apk --release"
+      }
+    },
+    "fhh": {
+      "path": "${DEV_ROOT}\\Projects\\FamilyHealthHub",
+      "type": "pyinstaller",
+      "build_script": "Build-Windows-EXE.ps1",
+      "tasks": {
+        "build": "powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows-EXE.ps1"
+      }
+    },
+    "finance": {
+      "path": "${DEV_ROOT}\\Projects\\Finance OS Source",
+      "type": "flutter",
+      "tasks": {
+        "build": "flutter build windows --release"
+      }
+    }
+  },
+  "backup_root": "${MEGA_ROOT}\\Recovery and Backups\\App Backups",
+  "archive_dirname": "Hub Archives",
+  "keep_backups": 5,
+  "backup_excludes": [
+    ".git", "build", ".dart_tool", ".venv", "venv", "__pycache__",
+    "dist", ".buildvenv", "node_modules", ".cloud_sync_trash", ".gradle"
+  ],
+  "health_watch_dir": "${MEGA_ROOT}\\Health",
+  "fhh_vault_medical_files": "%LOCALAPPDATA%\\FamilyHealthHub\\medical_files",
+  "fhh_data_home": "%LOCALAPPDATA%\\FamilyHealthHub",
+  "cloud_sync_dir": "D:\\Softwares\\Apps\\Cloud sync",
+  "cloud_sync_script": "cloud_sync.py",
+  "watch_interval_seconds": 8,
+  "apps": {
+    "keyring": {
+      "target": "%USERPROFILE%\\.config\\opencode\\KeyRing.exe"
+    },
+    "pocket": {
+      "target": "${MEGA_ROOT}\\Recovery and Backups\\Credentials and API Keys\\API Key Pocket.exe"
+    },
+    "antigravity": {
+      "target": "%USERPROFILE%\\Desktop\\Antigravity.lnk"
+    },
+    "chatgpt": {
+      "target": "%USERPROFILE%\\Desktop\\ChatGPT.lnk"
+    },
+    "opencode": {
+      "target": "%USERPROFILE%\\Desktop\\OpenCode.lnk"
+    },
+    "conduit": {
+      "target": "${APPS_ROOT}\\Release\\conduit.exe"
+    },
+    "fhh": {
+      "target": "%LOCALAPPDATA%\\Programs\\FamilyHealthHub\\.venv\\Scripts\\pythonw.exe",
+      "args": ["%LOCALAPPDATA%\\Programs\\FamilyHealthHub\\desktop.py"]
+    },
+    "cloudsync": {
+      "target": "%USERPROFILE%\\Desktop\\Cloud Sync.lnk"
+    }
+  }
+}
+
