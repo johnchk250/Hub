@@ -1,4 +1,5 @@
 {
+  "config_version": 2,
   "variables": {
     "DEV_ROOT": "D:\\Developer",
     "MEGA_ROOT": "D:\\Documents\\MEGA\\Documents",
@@ -19,9 +20,13 @@
     "fhh": {
       "path": "${DEV_ROOT}\\Projects\\FamilyHealthHub",
       "type": "pyinstaller",
-      "build_script": "Build-Windows-EXE.ps1",
+      "build_script": "Build-Windows-Release.ps1",
       "tasks": {
-        "build": "powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows-EXE.ps1"
+        "build": {
+          "command": ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "Build-Windows-Release.ps1"],
+          "requires": ["powershell"],
+          "timeout_minutes": 30
+        }
       }
     },
     "finance": {
@@ -35,6 +40,9 @@
   "backup_root": "${MEGA_ROOT}\\Recovery and Backups\\App Backups",
   "archive_dirname": "Hub Archives",
   "keep_backups": 5,
+  "backup_retention": {"recent": 5, "daily": 7, "weekly": 4, "monthly": 6},
+  "keep_releases": 3,
+  "backup_sensitive_policy": "warn",
   "backup_excludes": [
     ".git", "build", ".dart_tool", ".venv", "venv", "__pycache__",
     "dist", ".buildvenv", "node_modules", ".cloud_sync_trash", ".gradle"
@@ -45,6 +53,24 @@
   "cloud_sync_dir": "D:\\Softwares\\Apps\\Cloud sync",
   "cloud_sync_script": "cloud_sync.py",
   "watch_interval_seconds": 8,
+  "routines": {
+    "daily-review": {
+      "steps": [
+        {"action": "doctor"},
+        {"action": "sync", "apply": false}
+      ]
+    },
+    "backup-all": {
+      "steps": [
+        {"action": "backup", "project": "all"}
+      ]
+    },
+    "release-conduit": {
+      "steps": [
+        {"action": "build", "project": "conduit"}
+      ]
+    }
+  },
   "apps": {
     "keyring": {
       "target": "%USERPROFILE%\\.config\\opencode\\KeyRing.exe"
@@ -73,4 +99,3 @@
     }
   }
 }
-

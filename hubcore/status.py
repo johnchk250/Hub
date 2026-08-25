@@ -1,10 +1,11 @@
 import os
+import shutil
 import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import backups, builds, config, healthsync, util
+from . import backups, builds, config, healthsync, operations, util, watcher
 
 
 def _cloud_sync_state_age():
@@ -16,22 +17,7 @@ def _cloud_sync_state_age():
 
 
 def _watcher_pid():
-    lock = config.DATA_DIR / "watcher.lock"
-    if not lock.exists():
-        return None
-    try:
-        pid = int(lock.read_text().strip())
-    except (ValueError, OSError):
-        return None
-    try:
-        out = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True,
-        ).stdout
-        if str(pid) in out:
-            return pid
-    except OSError:
-        pass
-    return None
+    return watcher._watcher_pid()
 
 
 def _conduit_transfer_index(limit_per_peer=5):
@@ -188,10 +174,21 @@ def print_status():
 
 def status_json():
     cfg = config.load()
-    data = {"projects": {}, "cloud_sync": util.human_age(_cloud_sync_state_age())}
+    data = {
+        "schema_version": 2,
+        "projects": {},
+        "cloud_sync": util.human_age(_cloud_sync_state_age()),
+        "watch_interval_seconds": int(cfg.get("watch_interval_seconds", 8)),
+    }
     pid = _watcher_pid()
     data["watcher_running"] = pid is not None
     data["watcher_pid"] = pid or 0
+    recent_ops = operations.recent(30)
+    latest_by_project = {}
+    for operation in recent_ops:
+        project_name = operation.get("project")
+        if project_name and project_name not in latest_by_project:
+            latest_by_project[project_name] = operation
     for name in cfg["projects"]:
         _, proj = config.project(name)
         gi = util.git_info(proj["path"])
@@ -204,20 +201,29 @@ def status_json():
             "last_build": util.human_age(util.last_record("builds", name)),
             "last_backup": util.human_age(util.last_record("backups", name)),
             "has_deploy": bool(proj.get("deploy_dir")),
+            "last_operation": latest_by_project.get(name),
         }
     data["health_pending"] = healthsync.scan(save_index=True)
     data["health_ignored"] = healthsync.ignored_entries()
     data["conduit_devices"] = _conduit_devices()
+    data["recent_operations"] = recent_ops
+    errors, warnings = config.validate(config.load_raw())
+    data["config_health"] = {"errors": errors, "warnings": warnings}
     return data
 
 
 def sync(apply=False):
     cfg = config.load()
+    operation_id = operations.start("sync", task="apply" if apply else "preview",
+                                    request={"apply": bool(apply)})
     cmd = [sys.executable, "-u", cfg["cloud_sync_script"]]
     if apply:
         cmd.append("--apply")
+    operations.update(operation_id, phase="sync")
     rc = util.run(cmd, cwd=cfg["cloud_sync_dir"])
-    util.record("syncs", "cloud")
+    if rc == 0:
+        util.record("syncs", "cloud")
+    operations.finish(operation_id, rc)
     return rc
 
 
@@ -249,7 +255,13 @@ def list_apps():
 
 
 def doctor():
-    cfg = config.load()
+    raw = config.load_raw()
+    errors, warnings = config.validate(raw)
+    if errors:
+        for error in errors:
+            print(f"  [MISS] config: {error}")
+        return 1
+    cfg = config.load(reload=True)
     checks = []
     for name, proj in cfg["projects"].items():
         checks.append((f"project {name}", Path(proj["path"]).exists()))
@@ -267,6 +279,19 @@ def doctor():
     checks.append(("cloud sync dir", Path(cfg["cloud_sync_dir"]).exists()))
     for name, app in cfg["apps"].items():
         checks.append((f"app {name}", Path(app["target"]).exists()))
+    commands = {"git", "powershell"}
+    for proj in cfg["projects"].values():
+        if proj.get("type") == "flutter":
+            commands.add("flutter")
+        for task in proj.get("tasks", {}).values():
+            command = task.get("command") if isinstance(task, dict) else task
+            if isinstance(command, list) and command:
+                commands.add(str(command[0]))
+            elif isinstance(command, str) and command.strip():
+                commands.add(command.strip().split()[0])
+    for command in sorted(commands):
+        checks.append((f"command {command}", shutil.which(command) is not None))
+    checks.append(("backup root writable", os.access(cfg["backup_root"], os.W_OK)))
     bad = 0
     for label, okflag in checks:
         mark = "OK  " if okflag else "MISS"
@@ -274,6 +299,8 @@ def doctor():
             bad += 1
         print(f"  [{mark}] {label}")
     print(f"\n{len(checks) - bad}/{len(checks)} checks passed.")
+    for warning in warnings:
+        print(f"  [WARN] {warning}")
     return 1 if bad else 0
 
 

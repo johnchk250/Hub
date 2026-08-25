@@ -1,8 +1,7 @@
 import json
-import os
 from pathlib import Path
 
-from . import config, util
+from . import atomic, config, locks, util
 
 
 def _index_path():
@@ -15,6 +14,11 @@ def _ignored_path():
     return config.DATA_DIR / "health_ignored.json"
 
 
+def _ignored_meta_path():
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    return config.DATA_DIR / "health_ignored_hashes.json"
+
+
 def manifest_path():
     cfg = config.load()
     data_home = cfg.get("fhh_data_home")
@@ -25,16 +29,11 @@ def manifest_path():
 
 def _read_manifest():
     p = manifest_path()
-    if p and p.exists():
-        try:
-            with open(p, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                items = data.get("items") if isinstance(data.get("items"), list) else []
-                ignored = data.get("ignored") if isinstance(data.get("ignored"), list) else []
-                return items, {normalize_rel(r) for r in ignored}
-        except (OSError, json.JSONDecodeError):
-            pass
+    data = atomic.load_json(p, default={}, use_last_good=True) if p else {}
+    if isinstance(data, dict):
+        items = data.get("items") if isinstance(data.get("items"), list) else []
+        ignored = data.get("ignored") if isinstance(data.get("ignored"), list) else []
+        return items, {normalize_rel(r) for r in ignored}
     return [], set()
 
 
@@ -49,10 +48,7 @@ def _write_manifest(items, ignored):
         "items": list(items),
         "ignored": sorted(ignored),
     }
-    tmp = p.with_name(p.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
-    os.replace(tmp, p)
+    atomic.write_json(p, payload, keep_last_good=True)
 
 
 def normalize_rel(rel):
@@ -70,45 +66,75 @@ def load_ignored():
             old = set()
         if old - ignored:
             ignored |= old
-            items, _ = _read_manifest()
-            _write_manifest(items, ignored)
+            with locks.resource_lock("health-manifest"):
+                _regenerate_manifest(ignored, _load_ignored_hashes())
         legacy.unlink()
     return ignored
 
 
 def save_ignored(ignored):
-    items, _ = _read_manifest()
-    _write_manifest(items, {normalize_rel(r) for r in ignored})
+    normalized = {normalize_rel(r) for r in ignored}
+    with locks.resource_lock("health-manifest"):
+        old_hashes = _load_ignored_hashes()
+        hashes = {rel: digest for rel, digest in old_hashes.items()
+                  if rel in normalized}
+        _regenerate_manifest(normalized, hashes)
 
 
 def ignore(rel):
-    ignored = load_ignored()
-    ignored.add(normalize_rel(rel))
-    save_ignored(ignored)
-    return normalize_rel(rel)
+    normalized = normalize_rel(rel)
+    with locks.resource_lock("health-manifest"):
+        _, ignored = _read_manifest()
+        ignored_hashes = _load_ignored_hashes()
+        ignored.add(normalized)
+        index = _load_index()
+        digest = index.get("mega_hashes", {}).get(normalized)
+        if digest is None:
+            digest = index.get("mega_hashes", {}).get(str(rel))
+        if digest:
+            ignored_hashes[normalized] = digest
+        _regenerate_manifest(ignored, ignored_hashes)
+    return normalized
 
 
 def restore(rel):
-    ignored = load_ignored()
-    ignored.discard(normalize_rel(rel))
-    save_ignored(ignored)
+    normalized = normalize_rel(rel)
+    with locks.resource_lock("health-manifest"):
+        _, ignored = _read_manifest()
+        ignored_hashes = _load_ignored_hashes()
+        ignored.discard(normalized)
+        ignored_hashes.pop(normalized, None)
+        _regenerate_manifest(ignored, ignored_hashes)
 
 
 def ignored_entries():
     return sorted(load_ignored())
 
 
+def _load_ignored_hashes():
+    value = atomic.load_json(_ignored_meta_path(), default={}, use_last_good=True)
+    if not isinstance(value, dict):
+        return {}
+    return {normalize_rel(k): str(v) for k, v in value.items()}
+
+
+def _save_ignored_hashes(value):
+    atomic.write_json(_ignored_meta_path(), value, keep_last_good=True)
+
+
 def _load_index():
     p = _index_path()
-    if p.exists():
-        with open(p, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return {"mega": {}, "vault": {}}
+    value = atomic.load_json(p, default={}, use_last_good=True)
+    if not isinstance(value, dict):
+        value = {}
+    for key in ("mega", "vault", "mega_hashes", "vault_hashes"):
+        if not isinstance(value.get(key), dict):
+            value[key] = {}
+    return value
 
 
 def _save_index(index):
-    with open(_index_path(), "w", encoding="utf-8") as f:
-        json.dump(index, f)
+    atomic.write_json(_index_path(), index, indent=None, keep_last_good=True)
 
 
 def _scan_hashes(root, section, index):
@@ -149,7 +175,7 @@ def _scan_hashes(root, section, index):
     return hashes, current, changed
 
 
-def scan(save_index=False):
+def scan(save_index=False, ignored_override=None, ignored_hashes_override=None):
     cfg = config.load()
     index = _load_index()
     mega_hashes, mega_files, m1 = _scan_hashes(cfg["health_watch_dir"], "mega", index)
@@ -157,13 +183,21 @@ def scan(save_index=False):
     if save_index and (m1 or m2):
         _save_index(index)
     pending = []
-    ignored = load_ignored()
+    if ignored_override is None:
+        _, ignored = _read_manifest()
+        ignored_hashes = _load_ignored_hashes()
+    else:
+        ignored = {normalize_rel(r) for r in ignored_override}
+        ignored_hashes = ignored_hashes_override or {}
     watch_root = Path(cfg["health_watch_dir"])
     for rel, sig in sorted(mega_files.items()):
         rel_hash = index.get("mega_hashes", {}).get(rel)
         if rel_hash and rel_hash not in vault_hashes:
-            if normalize_rel(rel) in ignored:
-                continue
+            normalized = normalize_rel(rel)
+            if normalized in ignored:
+                ignored_digest = ignored_hashes.get(normalized)
+                if not ignored_digest or ignored_digest == rel_hash:
+                    continue
             person = rel.split("\\")[0].split("/")[0]
             size_mb = None
             p = watch_root / rel
@@ -175,8 +209,9 @@ def scan(save_index=False):
     return pending
 
 
-def stage_manifest():
-    pending = scan(save_index=True)
+def _regenerate_manifest(ignored, ignored_hashes):
+    pending = scan(save_index=True, ignored_override=ignored,
+                   ignored_hashes_override=ignored_hashes)
     cfg = config.load()
     watch_root = Path(cfg["health_watch_dir"])
     index = _load_index()
@@ -190,9 +225,30 @@ def stage_manifest():
             "sha256": index.get("mega_hashes", {}).get(rel, ""),
             "size_mb": entry.get("size_mb"),
         })
-    ignored = load_ignored()
+    # A replacement file at an ignored path becomes pending again. Remove the
+    # stale ignore from the shared list while keeping legacy path-only ignores.
+    index_hashes = index.get("mega_hashes", {})
+    stale_ignores = []
+    for rel, old_digest in list(ignored_hashes.items()):
+        current_digest = index_hashes.get(rel)
+        if current_digest is None:
+            current_digest = index_hashes.get(rel.replace("\\", "/"))
+        if current_digest and current_digest != old_digest:
+            stale_ignores.append(rel)
+    for rel in stale_ignores:
+        ignored.discard(rel)
+        ignored_hashes.pop(rel, None)
+    _save_ignored_hashes({rel: digest for rel, digest in ignored_hashes.items()
+                          if rel in ignored})
     _write_manifest(items, ignored)
     return len(items)
+
+
+def stage_manifest():
+    with locks.resource_lock("health-manifest"):
+        _, ignored = _read_manifest()
+        ignored_hashes = _load_ignored_hashes()
+        return _regenerate_manifest(ignored, ignored_hashes)
 
 
 def print_pending(pending=None):

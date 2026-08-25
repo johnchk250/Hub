@@ -41,6 +41,9 @@ namespace HubGui
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
         public static extern int SetWindowTheme(IntPtr hWnd, string subApp, string subIdList);
 
+        [DllImport("user32.dll")]
+        public static extern bool ShowScrollBar(IntPtr hWnd, int wBar, bool show);
+
         public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
         public const int DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19;
         public const int EM_SETCUEBANNER = 0x1501;
@@ -93,36 +96,36 @@ namespace HubGui
             t.Dark = dark;
             if (dark)
             {
-                t.Bg = Color.FromArgb(22, 24, 32);
-                t.Side = Color.FromArgb(16, 18, 26);
-                t.Surface = Color.FromArgb(36, 40, 56);
-                t.Surface2 = Color.FromArgb(46, 50, 68);
-                t.Line = Color.FromArgb(58, 62, 82);
-                t.Text = Color.FromArgb(232, 237, 245);
-                t.Muted = Color.FromArgb(148, 156, 178);
-                t.Accent = Color.FromArgb(78, 213, 178);
-                t.AccentSoft = Color.FromArgb(36, 62, 58);
+                t.Bg = Color.FromArgb(24, 27, 29);
+                t.Side = Color.FromArgb(18, 21, 23);
+                t.Surface = Color.FromArgb(34, 38, 40);
+                t.Surface2 = Color.FromArgb(43, 48, 49);
+                t.Line = Color.FromArgb(64, 71, 71);
+                t.Text = Color.FromArgb(239, 243, 241);
+                t.Muted = Color.FromArgb(167, 181, 176);
+                t.Accent = Color.FromArgb(65, 198, 166);
+                t.AccentSoft = Color.FromArgb(30, 67, 58);
                 t.Danger = Color.FromArgb(255, 107, 107);
-                t.DangerSoft = Color.FromArgb(68, 36, 42);
+                t.DangerSoft = Color.FromArgb(74, 38, 40);
                 t.Warn = Color.FromArgb(255, 189, 90);
-                t.WarnSoft = Color.FromArgb(68, 50, 36);
+                t.WarnSoft = Color.FromArgb(75, 56, 34);
                 t.Ok = Color.FromArgb(78, 213, 178);
                 t.OkSoft = Color.FromArgb(36, 62, 58);
-                t.Chip = Color.FromArgb(52, 58, 78);
-                t.ConsoleBg = Color.FromArgb(18, 20, 28);
-                t.Hover = Color.FromArgb(46, 50, 68);
+                t.Chip = Color.FromArgb(51, 57, 58);
+                t.ConsoleBg = Color.FromArgb(20, 23, 24);
+                t.Hover = Color.FromArgb(53, 59, 60);
             }
             else
             {
-                t.Bg = Color.FromArgb(243, 246, 244);
-                t.Side = Color.FromArgb(233, 239, 235);
+                t.Bg = Color.FromArgb(244, 246, 245);
+                t.Side = Color.FromArgb(232, 237, 235);
                 t.Surface = Color.White;
-                t.Surface2 = Color.FromArgb(238, 243, 240);
-                t.Line = Color.FromArgb(219, 229, 223);
+                t.Surface2 = Color.FromArgb(237, 241, 239);
+                t.Line = Color.FromArgb(211, 221, 217);
                 t.Text = Color.FromArgb(23, 33, 28);
-                t.Muted = Color.FromArgb(95, 114, 104);
-                t.Accent = Color.FromArgb(15, 107, 95);
-                t.AccentSoft = Color.FromArgb(219, 238, 233);
+                t.Muted = Color.FromArgb(78, 96, 88);
+                t.Accent = Color.FromArgb(10, 116, 99);
+                t.AccentSoft = Color.FromArgb(216, 237, 231);
                 t.Danger = Color.FromArgb(192, 57, 43);
                 t.DangerSoft = Color.FromArgb(250, 228, 225);
                 t.Warn = Color.FromArgb(183, 121, 31);
@@ -155,7 +158,6 @@ namespace HubGui
             {
                 CreateParams cp = base.CreateParams;
                 cp.Style |= 0x02000000; // WS_CLIPCHILDREN
-                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
                 return cp;
             }
         }
@@ -210,415 +212,10 @@ namespace HubGui
         }
     }
 
-    // ---------------- slim scrollbars ----------------
-    // Replaces the heavy 3-D (arrow-button) native scrollbar chrome with a thin
-    // flat track + pill thumb so it no longer crowds the right edge of the
-    // content. The native scrollbar is kept (its hit-testing still drives the
-    // wheel / keyboard / drag); we only (a) reserve a thinner non-client strip
-    // in WM_NCCALCSIZE and (b) paint a slim thumb over it in WM_NCPAINT.
-
-    internal static class SlimScroll
-    {
-        public const int WM_NCCALCSIZE = 0x83;
-        public const int WM_NCPAINT = 0x85;
-        public const int WM_VSCROLL = 0x115;
-        public const int WM_HSCROLL = 0x114;
-        public const int WM_MOUSEWHEEL = 0x20A;
-        public const int WM_SIZE = 0x05;
-        public const int WM_NCMOUSEMOVE = 0xA0;
-        public const int WM_NCMOUSELEAVE = 0x2A2;
-
-        private const int GWL_STYLE = -16;
-        private const int WS_VSCROLL = 0x00200000;
-        private const int WS_HSCROLL = 0x00100000;
-        private const int SM_CXVSCROLL = 20;
-        private const int SM_CYHSCROLL = 21;
-        private const int OBJID_VSCROLL = -5;
-        private const int OBJID_HSCROLL = -6;
-        private const int DCX_WINDOW = 0x00000001;
-        private const int DCX_CACHE = 0x00000002;
-        private const int DCX_INTERSECTRGN = 0x00000040;
-        private const int SB_VERT = 1;
-        private const int SB_HORZ = 0;
-        private const int SIF_ALL = 0x17;
-
-        public static int BarWidth { get { return Math.Max(9, Dpi.Scaled(12)); } }
-
-        private static Dictionary<IntPtr, bool> _hover = new Dictionary<IntPtr, bool>();
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct RECT { public int left, top, right, bottom; }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct NCCALCSIZE_PARAMS
-        {
-            public RECT rgrc0;
-            public RECT rgrc1;
-            public RECT rgrc2;
-            public IntPtr lppos;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct SCROLLBARINFO
-        {
-            public int cbSize;
-            public RECT rcScrollBar;
-            public int dxyLineButton;
-            public int xyThumbTop;
-            public int xyThumbBottom;
-            public int reserved;
-            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 6)]
-            public int[] rgstate;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct SCROLLINFO
-        {
-            public int cbSize;
-            public int fMask;
-            public int nMin;
-            public int nMax;
-            public int nPage;
-            public int nPos;
-            public int nTrackPos;
-        }
-
-        [DllImport("user32.dll")]
-        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
-        [DllImport("user32.dll")]
-        private static extern int GetSystemMetrics(int nIndex);
-        [DllImport("user32.dll")]
-        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
-        [DllImport("user32.dll")]
-        private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetDCEx(IntPtr hWnd, IntPtr hrgnClip, uint flags);
-        [DllImport("user32.dll")]
-        private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
-        [DllImport("user32.dll")]
-        private static extern bool GetScrollBarInfo(IntPtr hwnd, int idObject, ref SCROLLBARINFO psbi);
-        [DllImport("user32.dll")]
-        private static extern bool GetScrollInfo(IntPtr hwnd, int fnBar, ref SCROLLINFO lpsi);
-        [DllImport("gdi32.dll")]
-        private static extern IntPtr CreateRectRgn(int nLeftRect, int nTopRect, int nRightRect, int nBottomRect);
-        [DllImport("gdi32.dll")]
-        private static extern int CombineRgn(IntPtr hrgnDest, IntPtr hrgnSrc1, IntPtr hrgnSrc2, int fnCombineMode);
-        [DllImport("gdi32.dll")]
-        private static extern bool DeleteObject(IntPtr hObject);
-        [DllImport("user32.dll")]
-        private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
-
-        public static bool HasBar(Control c)
-        {
-            if (c == null || !c.IsHandleCreated || c.IsDisposed) return false;
-            try { return (GetWindowLong(c.Handle, GWL_STYLE) & (WS_VSCROLL | WS_HSCROLL)) != 0; }
-            catch { return false; }
-        }
-
-        public static void AfterWndProc(ref Message m, Control c)
-        {
-            switch (m.Msg)
-            {
-                case WM_NCCALCSIZE:
-                    if (m.WParam != IntPtr.Zero)
-                    {
-                        var prc = (NCCALCSIZE_PARAMS)Marshal.PtrToStructure(m.LParam, typeof(NCCALCSIZE_PARAMS));
-                        int style = GetWindowLong(c.Handle, GWL_STYLE);
-                        int sysW = Dpi.Scaled(GetSystemMetrics(SM_CXVSCROLL));
-                        int sysH = Dpi.Scaled(GetSystemMetrics(SM_CYHSCROLL));
-                        int slim = BarWidth;
-                        if ((style & WS_VSCROLL) != 0) prc.rgrc0.right += Math.Max(0, sysW - slim);
-                        if ((style & WS_HSCROLL) != 0) prc.rgrc0.bottom += sysH;
-                        Marshal.StructureToPtr(prc, m.LParam, false);
-                        m.Result = IntPtr.Zero;
-                    }
-                    break;
-                case WM_SIZE:
-                    Paint(c, IntPtr.Zero);
-                    break;
-                case WM_NCMOUSEMOVE:
-                    SetHover(c, true);
-                    break;
-                case WM_NCMOUSELEAVE:
-                    SetHover(c, false);
-                    break;
-            }
-        }
-
-        public static void Paint(Control c, IntPtr hrgn)
-        {
-            if (c == null || c.IsDisposed || !c.IsHandleCreated) return;
-            IntPtr hwnd = c.Handle;
-            int style = GetWindowLong(hwnd, GWL_STYLE);
-            bool v = (style & WS_VSCROLL) != 0;
-            bool h = (style & WS_HSCROLL) != 0;
-            if (!v && !h) return;
-
-            RECT wr, cr;
-            GetWindowRect(hwnd, out wr);
-            GetClientRect(hwnd, out cr);
-            int w = wr.right - wr.left;
-            int ht = wr.bottom - wr.top;
-            if (w <= 0 || ht <= 0) return;
-            int cw = cr.right;
-            int ch = cr.bottom;
-            int sysW = Dpi.Scaled(GetSystemMetrics(SM_CXVSCROLL));
-            int sysH = Dpi.Scaled(GetSystemMetrics(SM_CYHSCROLL));
-            var sbiV2 = new SCROLLBARINFO();
-            sbiV2.cbSize = Marshal.SizeOf(typeof(SCROLLBARINFO));
-            sbiV2.rgstate = new int[6];
-            if (v && GetScrollBarInfo(hwnd, OBJID_VSCROLL, ref sbiV2)) {
-                int sw = sbiV2.rcScrollBar.right - sbiV2.rcScrollBar.left;
-                if (sw > 0 && sw < 200) sysW = sw;
-            }
-            if (h && GetScrollBarInfo(hwnd, OBJID_HSCROLL, ref sbiV2)) {
-                int sh = sbiV2.rcScrollBar.bottom - sbiV2.rcScrollBar.top;
-                if (sh > 0 && sh < 200) sysH = sh;
-            }
-
-            // Build a clip region covering the FULL native scrollbar bands, not
-            // just our thin [cw..w] strip. The OS scrollbar is sysW wide and its
-            // left edge sits ~5px to the left of our slim strip (cw); that
-            // overlap is where Windows paints its own light scrollbar face on top
-            // of the client. If we leave it outside the clip, it is never
-            // repainted and shows up as a stray white bar beside the scrollbar.
-            IntPtr clip = hrgn;
-            bool ownClip = false;
-            if (clip == IntPtr.Zero || clip == (IntPtr)1)
-            {
-                IntPtr reg = IntPtr.Zero;
-                if (v)
-                {
-                    // NB: hrgnClip for a DCX_WINDOW DC is window-relative, NOT
-                    // screen-relative. Using wr.left/wr.top here clipped every
-                    // self-made region to nothing, so whole-window NC repaints
-                    // (wParam == 1) silently drew nothing and the native light
-                    // scrollbar stayed visible.
-                    IntPtr r = CreateRectRgn(w - sysW, 0, w, (h ? ch : ht));
-                    reg = r;
-                }
-                if (h)
-                {
-                    IntPtr r = CreateRectRgn(0, ht - sysH, (v ? cw : w), ht);
-                    if (reg == IntPtr.Zero) reg = r;
-                    else { CombineRgn(reg, reg, r, 2 /*RGN_OR*/); DeleteObject(r); }
-                }
-                clip = reg;
-                ownClip = reg != IntPtr.Zero;
-            }
-
-            IntPtr hdc = GetDCEx(hwnd, clip, DCX_WINDOW | DCX_CACHE | DCX_INTERSECTRGN);
-            if (hdc == IntPtr.Zero) { if (ownClip) DeleteObject(clip); return; }
-            try
-            {
-                var theme = MainForm.T;
-                bool hover = GetHover(hwnd);
-
-                using (var screenG = Graphics.FromHdc(hdc))
-                {
-                    if (v)
-                    {
-                        // Fill the entire native scrollbar band [w-sysW..w] with
-                        // the control background so the OS light face in the
-                        // overlap never shows; the slim track/thumb is drawn on
-                        // top inside [cw..w]. Double-buffered via Bitmap.
-                        int sLeft = w - sysW, sTop = 0, sRight = w, sBottom = h ? ch : ht;
-                        var sbiV = new SCROLLBARINFO();
-                        sbiV.cbSize = Marshal.SizeOf(typeof(SCROLLBARINFO));
-                        sbiV.rgstate = new int[6];
-                        if (GetScrollBarInfo(hwnd, OBJID_VSCROLL, ref sbiV)) {
-                            int rL = sbiV.rcScrollBar.left - wr.left;
-                            int rR = sbiV.rcScrollBar.right - wr.left;
-                            if (rR > rL) { sLeft = rL; sRight = rR; }
-                        }
-                        int bandW = sRight - sLeft;
-                        int bandH = sBottom - sTop;
-                        if (bandW > 0 && bandH > 0)
-                        {
-                            using (var bmp = new Bitmap(bandW, bandH, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
-                            {
-                                using (var g = Graphics.FromImage(bmp))
-                                {
-                                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                                    g.TranslateTransform(-sLeft, -sTop);
-
-                                    using (var bg = new SolidBrush(c.BackColor))
-                                        g.FillRectangle(bg, sLeft, sTop, bandW, bandH);
-
-                                    var sbi = new SCROLLBARINFO();
-                                    sbi.cbSize = Marshal.SizeOf(typeof(SCROLLBARINFO));
-                                    sbi.rgstate = new int[6];
-                                    if (GetScrollBarInfo(hwnd, OBJID_VSCROLL, ref sbi))
-                                    {
-                                        int sL = cw;
-                                        int sR = w;
-                                        int bt = 0;
-                                        int bb = sBottom;
-                                        if (sR > sL && bb > bt)
-                                        {
-                                            int barW = sR - sL;
-                                            var track = new Rectangle(sL + 1, bt + 2, barW - 2, (bb - bt) - 4);
-                                            using (var tb = new SolidBrush(Blend(c.BackColor, theme.Line, 0.45f)))
-                                            using (var tp = Ui.Round(new RectangleF(track.X, track.Y, track.Width, track.Height), Math.Min(track.Width, track.Height) / 2f))
-                                                g.FillPath(tb, tp);
-
-                                            // Thumb rect from the authoritative scroll info.
-                                            var si = new SCROLLINFO();
-                                            si.cbSize = Marshal.SizeOf(typeof(SCROLLINFO));
-                                            si.fMask = SIF_ALL;
-                                            if (GetScrollInfo(hwnd, SB_VERT, ref si) && si.nMax >= si.nMin)
-                                            {
-                                                int content = si.nMax - si.nMin + 1;
-                                                int trackLen = bb - bt;
-                                                int arrow = barW;                 // native reserves a square arrow zone
-                                                int usable = Math.Max(4, trackLen - 2 * arrow);
-                                                int minThumb = Math.Max(18, barW * 2);
-                                                int thumbSize = content > 0 ? (int)((double)si.nPage / content * trackLen) : trackLen;
-                                                if (thumbSize < minThumb) thumbSize = minThumb;
-                                                if (thumbSize > usable) thumbSize = usable;
-                                                int maxScroll = Math.Max(0, (si.nMax - si.nMin) - si.nPage + 1);
-                                                int maxThumb = Math.Max(0, usable - thumbSize);
-                                                int thumbPos = maxScroll > 0 ? (int)((double)(si.nPos - si.nMin) / maxScroll * maxThumb) : 0;
-                                                int tTop = bt + arrow + thumbPos;
-                                                int tBot = tTop + thumbSize;
-                                                int pad = 3;
-                                                var thumb = new Rectangle(sL + pad, tTop, barW - pad * 2, tBot - tTop);
-                                                using (var br = new SolidBrush(ThumbColor(theme, hover)))
-                                                using (var pp = Ui.Round(new RectangleF(thumb.X, thumb.Y, thumb.Width, thumb.Height), Math.Min(thumb.Width, thumb.Height) / 2f))
-                                                    g.FillPath(br, pp);
-                                            }
-                                        }
-                                    }
-                                }
-                                screenG.DrawImageUnscaled(bmp, sLeft, sTop);
-                            }
-                        }
-                    }
-
-                    if (h)
-                    {
-                        // Fill the whole native horizontal band so the OS light
-                        // face never shows through in the overlap above our strip.
-                        int sLeft = 0, sTop = ht - sysH, sRight = v ? cw : w, sBottom = ht;
-                        var sbiH = new SCROLLBARINFO();
-                        sbiH.cbSize = Marshal.SizeOf(typeof(SCROLLBARINFO));
-                        sbiH.rgstate = new int[6];
-                        if (GetScrollBarInfo(hwnd, OBJID_HSCROLL, ref sbiH)) {
-                            int rT = sbiH.rcScrollBar.top - wr.top;
-                            int rB = sbiH.rcScrollBar.bottom - wr.top;
-                            if (rB > rT) { sTop = rT; sBottom = rB; }
-                        }
-                        int bandW = sRight - sLeft;
-                        int bandH = sBottom - sTop;
-                        if (bandW > 0 && bandH > 0)
-                        {
-                            using (var bmp = new Bitmap(bandW, bandH, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
-                            {
-                                using (var g = Graphics.FromImage(bmp))
-                                {
-                                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                                    g.TranslateTransform(-sLeft, -sTop);
-
-                                    using (var bg = new SolidBrush(c.BackColor))
-                                        g.FillRectangle(bg, sLeft, sTop, bandW, bandH);
-
-                                    var sbi = new SCROLLBARINFO();
-                                    sbi.cbSize = Marshal.SizeOf(typeof(SCROLLBARINFO));
-                                    sbi.rgstate = new int[6];
-                                    if (GetScrollBarInfo(hwnd, OBJID_HSCROLL, ref sbi))
-                                    {
-                                        int sL = sbi.rcScrollBar.left - wr.left;
-                                        int sR = sbi.rcScrollBar.right - wr.left;
-                                        int bt = sbi.rcScrollBar.top - wr.top;
-                                        int bb = sbi.rcScrollBar.bottom - wr.top;
-                                        if (sR > sL && bb > bt)
-                                        {
-                                            int barH = bb - bt;
-                                            var track = new Rectangle(sL + 2, bt + 1, (sR - sL) - 4, barH - 2);
-                                            using (var tb = new SolidBrush(Blend(c.BackColor, theme.Line, 0.45f)))
-                                            using (var tp = Ui.Round(new RectangleF(track.X, track.Y, track.Width, track.Height), Math.Min(track.Width, track.Height) / 2f))
-                                                g.FillPath(tb, tp);
-
-                                            var si = new SCROLLINFO();
-                                            si.cbSize = Marshal.SizeOf(typeof(SCROLLINFO));
-                                            si.fMask = SIF_ALL;
-                                            if (GetScrollInfo(hwnd, SB_HORZ, ref si) && si.nMax >= si.nMin)
-                                            {
-                                                int content = si.nMax - si.nMin + 1;
-                                                int trackLen = sR - sL;
-                                                int arrow = barH;
-                                                int usable = Math.Max(4, trackLen - 2 * arrow);
-                                                int minThumb = Math.Max(18, barH * 2);
-                                                int thumbSize = content > 0 ? (int)((double)si.nPage / content * trackLen) : trackLen;
-                                                if (thumbSize < minThumb) thumbSize = minThumb;
-                                                if (thumbSize > usable) thumbSize = usable;
-                                                int maxScroll = Math.Max(0, (si.nMax - si.nMin) - si.nPage + 1);
-                                                int maxThumb = Math.Max(0, usable - thumbSize);
-                                                int thumbPos = maxScroll > 0 ? (int)((double)(si.nPos - si.nMin) / maxScroll * maxThumb) : 0;
-                                                int tL = sL + arrow + thumbPos;
-                                                int tR = tL + thumbSize;
-                                                int pad = 3;
-                                                var thumb = new Rectangle(tL, bt + pad, tR - tL, barH - pad * 2);
-                                                using (var br = new SolidBrush(ThumbColor(theme, hover)))
-                                                using (var pp = Ui.Round(new RectangleF(thumb.X, thumb.Y, thumb.Width, thumb.Height), Math.Min(thumb.Width, thumb.Height) / 2f))
-                                                    g.FillPath(br, pp);
-                                            }
-                                        }
-                                    }
-                                }
-                                screenG.DrawImageUnscaled(bmp, sLeft, sTop);
-                            }
-                        }
-                    }
-
-                    // blank the resize corner so the default 3-D square never shows
-                    if (v && h)
-                        using (var bg = new SolidBrush(c.BackColor))
-                            screenG.FillRectangle(bg, cw, ch, w - cw, ht - ch);
-                }
-            }
-            finally
-            {
-                ReleaseDC(hwnd, hdc);
-                if (ownClip) DeleteObject(clip);
-            }
-        }
-
-        private static void SetHover(Control c, bool v)
-        {
-            if (c == null || c.IsDisposed || !c.IsHandleCreated) return;
-            IntPtr h = c.Handle;
-            bool cur;
-            if (!_hover.TryGetValue(h, out cur) || cur != v)
-            {
-                _hover[h] = v;
-                Paint(c, IntPtr.Zero);
-            }
-        }
-
-        private static bool GetHover(IntPtr h)
-        {
-            bool v; return _hover.TryGetValue(h, out v) && v;
-        }
-
-        private static Color ThumbColor(Theme t, bool hover)
-        {
-            if (t.Dark)
-                return hover ? Color.FromArgb(165, 172, 192) : Color.FromArgb(108, 114, 134);
-            return hover ? Color.FromArgb(120, 124, 122) : Color.FromArgb(168, 174, 170);
-        }
-
-        private static Color Blend(Color a, Color b, float f)
-        {
-            f = Math.Max(0f, Math.Min(1f, f));
-            return Color.FromArgb(
-                (int)(a.R + (b.R - a.R) * f),
-                (int)(a.G + (b.G - a.G) * f),
-                (int)(a.B + (b.B - a.B) * f));
-        }
-    }
+    // ---------------- stable native scrolling ----------------
+    // Native scrollbars retain wheel, keyboard, and drag behavior. The custom
+    // non-client painting layer was intentionally removed: it caused white
+    // scrollbar flashes and duplicated WndProc redraw paths in dark mode.
 
     internal class DocListBox : ListBox
     {
@@ -634,58 +231,28 @@ namespace HubGui
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         }
 
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { Native.SetWindowTheme(Handle, MainForm.T.Dark ? "DarkMode_Explorer" : "Explorer", null); } catch { }
+        }
+
         protected override void WndProc(ref Message m)
         {
-            
-            
-            if (m.Msg == 0x007C && m.WParam == (IntPtr)(-16)) // WM_STYLECHANGING, GWL_STYLE
+            if (m.Msg == 0x007C && m.WParam == (IntPtr)(-16))
             {
                 var style = (Native.STYLESTRUCT)Marshal.PtrToStructure(m.LParam, typeof(Native.STYLESTRUCT));
-                style.styleNew &= ~0x00100000; // Force strip WS_HSCROLL
+                style.styleNew &= ~0x00100000;
                 Marshal.StructureToPtr(style, m.LParam, false);
-            }
-if (m.Msg == 0x007C && m.WParam == (IntPtr)(-16)) // WM_STYLECHANGING, GWL_STYLE
-            {
-                var style = (Native.STYLESTRUCT)Marshal.PtrToStructure(m.LParam, typeof(Native.STYLESTRUCT));
-                style.styleNew &= ~0x00100000; // Force strip WS_HSCROLL
-                Marshal.StructureToPtr(style, m.LParam, false);
-            }
-if (m.Msg == SlimScroll.WM_NCPAINT)
-            {
-                if (SlimScroll.HasBar(this))
-                {
-                    try { SlimScroll.Paint(this, m.WParam); return; }
-                    catch {
-            if ((m.Msg == 0x0115 || m.Msg == 0x0114 || m.Msg == 0x020A || m.Msg == 0x020E) && SlimScroll.HasBar(this))
-            {
-                Native.SendMessage(Handle, 0x000B, 0, 0); // WM_SETREDRAW = FALSE
-            if ((m.Msg == 0x0115 || m.Msg == 0x0114 || m.Msg == 0x020A || m.Msg == 0x020E) && SlimScroll.HasBar(this))
-            {
-                Native.SendMessage(Handle, 0x000B, 0, 0); // WM_SETREDRAW = FALSE
-                base.WndProc(ref m);
-                Native.SendMessage(Handle, 0x000B, 1, 0); // WM_SETREDRAW = TRUE
-                Invalidate(true);
-                try { Native.RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0501); } catch { }
-                return;
-            }
-
-                base.WndProc(ref m);
-                Native.SendMessage(Handle, 0x000B, 1, 0); // WM_SETREDRAW = TRUE
-                Invalidate(true);
-                try { Native.RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0501); } catch { }
-                return;
-            }
- base.WndProc(ref m); return; }
-                }
-                base.WndProc(ref m); return;
             }
             base.WndProc(ref m);
-            try { SlimScroll.AfterWndProc(ref m, this); } catch { }
         }
     }
 
     internal class SlimFlowPanel : FlowLayoutPanel
     {
+        private const int SB_HORZ = 0;
+
         public SlimFlowPanel()
         {
             DoubleBuffered = true;
@@ -694,87 +261,51 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             UpdateStyles();
         }
 
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { Native.SetWindowTheme(Handle, MainForm.T.Dark ? "DarkMode_Explorer" : "Explorer", null); } catch { }
+            try { Native.ShowScrollBar(Handle, SB_HORZ, false); } catch { }
+        }
+
+        protected override void OnLayout(LayoutEventArgs levent)
+        {
+            base.OnLayout(levent);
+            // FlowLayoutPanel may restore WS_HSCROLL after AutoScroll performs
+            // its internal extent calculation. Hide only that native bar after
+            // each layout; vertical wheel/keyboard/drag scrolling is untouched.
+            if (IsHandleCreated)
+                try { Native.ShowScrollBar(Handle, SB_HORZ, false); } catch { }
+        }
+
         protected override CreateParams CreateParams
         {
             get
             {
                 CreateParams cp = base.CreateParams;
                 cp.Style |= 0x02000000; // WS_CLIPCHILDREN
-                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
                 return cp;
             }
         }
 
-        protected override void OnScroll(ScrollEventArgs se)
-        {
-            base.OnScroll(se);
-            Invalidate(true);
-        }
-
-        protected override void OnMouseWheel(MouseEventArgs e)
-        {
-            base.OnMouseWheel(e);
-            Invalidate(true);
-        }
-
         protected override void WndProc(ref Message m)
         {
-            
             if (m.Msg == 0x007C && m.WParam == (IntPtr)(-16)) // WM_STYLECHANGING, GWL_STYLE
             {
                 var style = (Native.STYLESTRUCT)Marshal.PtrToStructure(m.LParam, typeof(Native.STYLESTRUCT));
                 style.styleNew &= ~0x00100000; // Force strip WS_HSCROLL
                 Marshal.StructureToPtr(style, m.LParam, false);
             }
-if (m.Msg == SlimScroll.WM_NCPAINT)
-            {
-                if (SlimScroll.HasBar(this))
-                {
-                    try { SlimScroll.Paint(this, m.WParam); return; }
-                    catch {
-            if ((m.Msg == 0x0115 || m.Msg == 0x0114 || m.Msg == 0x020A || m.Msg == 0x020E) && SlimScroll.HasBar(this))
-            {
-                Native.SendMessage(Handle, 0x000B, 0, 0); // WM_SETREDRAW = FALSE
-                base.WndProc(ref m);
-                Native.SendMessage(Handle, 0x000B, 1, 0); // WM_SETREDRAW = TRUE
-                Invalidate(true);
-                try { Native.RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0501); } catch { }
-                return;
-            }
- base.WndProc(ref m); return; }
-                }
-                base.WndProc(ref m); return;
-            }
             base.WndProc(ref m);
-            try { SlimScroll.AfterWndProc(ref m, this); } catch { }
         }
     }
 
     internal class SlimRichTextBox : RichTextBox
     {
-        protected override void WndProc(ref Message m)
+        protected override void OnHandleCreated(EventArgs e)
         {
-            if (m.Msg == SlimScroll.WM_NCPAINT)
-            {
-                if (SlimScroll.HasBar(this))
-                {
-                    try { SlimScroll.Paint(this, m.WParam); return; }
-                    catch {
-            if ((m.Msg == 0x0115 || m.Msg == 0x0114 || m.Msg == 0x020A || m.Msg == 0x020E) && SlimScroll.HasBar(this))
-            {
-                Native.SendMessage(Handle, 0x000B, 0, 0); // WM_SETREDRAW = FALSE
-                base.WndProc(ref m);
-                Native.SendMessage(Handle, 0x000B, 1, 0); // WM_SETREDRAW = TRUE
-                Invalidate(true);
-                try { Native.RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0501); } catch { }
-                return;
-            }
- base.WndProc(ref m); return; }
-                }
-                base.WndProc(ref m); return;
-            }
-            base.WndProc(ref m);
-            try { SlimScroll.AfterWndProc(ref m, this); } catch { }
+            base.OnHandleCreated(e);
+            try { Native.SetWindowTheme(Handle, MainForm.T.Dark ? "DarkMode_Explorer" : "Explorer", null); } catch { }
         }
     }
 
@@ -1043,6 +574,10 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
     internal class MainForm : Form
     {
         private int _sidebarWidth = Dpi.Scaled(200);
+        private int _expandedSidebarWidth = Dpi.Scaled(200);
+        private bool _sidebarManualCollapsed;
+        private bool _sidebarAutoCollapsed;
+        private FlatButton _sidebarToggle;
         private static int StatusHeight { get { return Dpi.Scaled(34); } }
 
         private static Theme _theme = Theme.Make(true);
@@ -1056,7 +591,6 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
 
         private DbPanel _content;
         private Panel _navPanel;
-        private Splitter _splitter;
         private Label _brand;
         private Label _brandSub;
         private List<NavItem> _navItems = new List<NavItem>();
@@ -1086,6 +620,9 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
         private Pill _watchPill;
         private FlatButton _themeBtn;
         private FlatButton _exitBtn;
+        private DbPanel _sidebarFooter;
+        private Label _sidebarVersion;
+        private ToolTip _sidebarTips;
         private CheckBox _apkCheck;
         private FlowLayoutPanel _settingsFlow;
 
@@ -1100,13 +637,17 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
         private List<string> _ignoredList = new List<string>();
         private List<DocRow> _rows = new List<DocRow>();
         private string _lastJson;
+        private string _lastDashboardSignature;
+        private string _lastHealthSignature;
+        private string _lastSettingsSignature;
         private DateTime _lastRefresh = DateTime.MinValue;
         private System.Windows.Forms.Timer _pollTimer;
 
         private List<DeviceCard> _deviceCards = new List<DeviceCard>();
-        private FileSystemWatcher _conduitWatcher;
-        private System.Windows.Forms.Timer _conduitDebounceTimer;
-        private System.Windows.Forms.Timer _deviceTimer;
+        private readonly HashSet<string> _operationHistoryIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly object _processGate = new object();
+        private Process _activeProcess;
+        private FlatButton _cancelTaskBtn;
 
         protected override CreateParams CreateParams
         {
@@ -1114,7 +655,6 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             {
                 CreateParams cp = base.CreateParams;
                 cp.Style |= 0x02000000; // WS_CLIPCHILDREN
-                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
                 return cp;
             }
         }
@@ -1145,6 +685,7 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             }
             catch { }
             _sidebarWidth = Math.Max(Dpi.Scaled(56), Math.Min(Dpi.Scaled(360), _sidebarWidth));
+            _expandedSidebarWidth = Math.Max(Dpi.Scaled(160), Math.Min(Dpi.Scaled(360), _sidebarWidth));
             _theme = Theme.Make(dark);
 
             try
@@ -1175,42 +716,16 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             KeyDown += OnKeyDown;
 
             BuildUi();
+            Resize += delegate { ApplyResponsiveSidebar(); };
+            ApplyResponsiveSidebar();
             Native.ApplyTitleBarTheme(Handle, _theme.Dark);
             CreateTray();
 
             Load += delegate { RefreshData(); };
             _pollTimer = new System.Windows.Forms.Timer();
             _pollTimer.Interval = 8000;
-            _pollTimer.Tick += delegate { if (!_busy && !_refreshing) RefreshData(); };
+            _pollTimer.Tick += delegate { if (!_refreshing) RefreshData(); };
             _pollTimer.Start();
-
-            // Setup live, premium device status watcher & independent fast refresh
-            try
-            {
-                string conduitDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Conduit");
-                if (Directory.Exists(conduitDir))
-                {
-                    _conduitDebounceTimer = new System.Windows.Forms.Timer();
-                    _conduitDebounceTimer.Interval = 100;
-                    _conduitDebounceTimer.Tick += delegate
-                    {
-                        _conduitDebounceTimer.Stop();
-                        UpdateDeviceCardsOnly();
-                    };
-
-                    _conduitWatcher = new FileSystemWatcher(conduitDir, "config.json");
-                    _conduitWatcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime;
-                    _conduitWatcher.Changed += delegate { BeginInvokeIfReady(delegate { if (_conduitDebounceTimer != null) { _conduitDebounceTimer.Stop(); _conduitDebounceTimer.Start(); } }); };
-                    _conduitWatcher.Created += delegate { BeginInvokeIfReady(delegate { if (_conduitDebounceTimer != null) { _conduitDebounceTimer.Stop(); _conduitDebounceTimer.Start(); } }); };
-                    _conduitWatcher.EnableRaisingEvents = true;
-                }
-            }
-            catch { }
-
-            _deviceTimer = new System.Windows.Forms.Timer();
-            _deviceTimer.Interval = 4000;
-            _deviceTimer.Tick += delegate { UpdateDeviceCardsOnly(); };
-            _deviceTimer.Start();
 
             FormClosing += delegate (object s, FormClosingEventArgs e)
             {
@@ -1240,9 +755,6 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             FormClosed += delegate
             {
                 if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
-                if (_conduitWatcher != null) { _conduitWatcher.Dispose(); _conduitWatcher = null; }
-                if (_conduitDebounceTimer != null) { _conduitDebounceTimer.Dispose(); _conduitDebounceTimer = null; }
-                if (_deviceTimer != null) { _deviceTimer.Dispose(); _deviceTimer = null; }
             };
         }
 
@@ -1291,7 +803,9 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                     st["w"] = Size.Width; st["h"] = Size.Height;
                 }
                 st["max"] = WindowState == FormWindowState.Maximized;
-                st["sidebar_w"] = _sidebarWidth;
+                // Keep the remembered expanded width stable while an automatic
+                // narrow-window collapse is active.
+                st["sidebar_w"] = _expandedSidebarWidth;
                 File.WriteAllText(_statePath, _json.Serialize(st));
             }
             catch { }
@@ -1318,6 +832,7 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
 
         private void BuildUi()
         {
+            if (_sidebarTips != null) { _sidebarTips.Dispose(); _sidebarTips = null; }
             ClearContainer(this);
             BackColor = _theme.Bg;
 
@@ -1330,29 +845,8 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             _navPanel.MinimumSize = new Size(Dpi.Scaled(56), 0);
             _navPanel.MaximumSize = new Size(Dpi.Scaled(360), 0);
             _navPanel.BackColor = _theme.Side;
-            _navPanel.Paint += PaintSidebar;
             _navPanel.Resize += delegate { LayoutSidebar(); };
             Controls.Add(_navPanel);
-
-            _splitter = new Splitter();
-            _splitter.Dock = DockStyle.Left;
-            _splitter.Width = Dpi.Scaled(4);
-            _splitter.BackColor = _theme.Side;
-            _splitter.Cursor = Cursors.VSplit;
-            _splitter.MinSize = Dpi.Scaled(56);
-            _splitter.MinExtra = Dpi.Scaled(300);
-            _splitter.SplitterMoved += delegate
-            {
-                _sidebarWidth = _navPanel.Width;
-                LayoutSidebar();
-                SaveState();
-            };
-            _splitter.Paint += delegate (object s, PaintEventArgs e)
-            {
-                using (var p = new Pen(_theme.Line, 1f))
-                    e.Graphics.DrawLine(p, 0, 0, 0, _splitter.Height);
-            };
-            Controls.Add(_splitter);
 
             _content = new DbPanel();
             _content.Dock = DockStyle.Fill;
@@ -1423,9 +917,22 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             _brandSub.TextAlign = ContentAlignment.MiddleLeft;
             _navPanel.Controls.Add(_brandSub);
 
+            _sidebarToggle = new FlatButton();
+            _sidebarToggle.Kind = 3;
+            _sidebarToggle.Font = new Font("Segoe UI Semibold", 13f);
+            _sidebarToggle.Radius = Dpi.Scaled(6);
+            _sidebarToggle.AccessibleName = "Collapse sidebar";
+            _sidebarToggle.Click += delegate { ToggleSidebarManually(); };
+            _navPanel.Controls.Add(_sidebarToggle);
+            _sidebarToggle.BringToFront();
+
+            BuildSidebarFooter();
+
             LayoutSidebar();
 
-            // Scrollbars are owner-drawn by SlimScroll; native theming is unused.
+            _lastDashboardSignature = null;
+            _lastHealthSignature = null;
+            _lastSettingsSignature = null;
 
             SelectPage(_page);
             UpdateNavBadge();
@@ -1438,7 +945,9 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             bool compact = _navPanel.Width < Dpi.Scaled(110);
             if (_brand != null)
             {
-                _brand.Width = _navPanel.Width - Dpi.Scaled(6);
+                _brand.Text = compact ? "H" : "HUB";
+                _brand.Width = compact ? _navPanel.Width - Dpi.Scaled(6)
+                    : Math.Max(Dpi.Scaled(70), _navPanel.Width - Dpi.Scaled(52));
                 if (compact)
                 {
                     _brand.Location = new Point(0, Dpi.Scaled(16));
@@ -1469,21 +978,119 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                     it.Invalidate();
                 }
             }
-            if (_stampLabel != null)
+            if (_sidebarToggle != null)
             {
-                int minX = _watchPill != null ? _watchPill.Right + Dpi.Scaled(14) : Dpi.Scaled(120);
-                _stampLabel.Location = new Point(Math.Max(minX, _navPanel.Width + Dpi.Scaled(14)), Dpi.Scaled(8));
+                _sidebarToggle.SetBounds(compact ? Math.Max(0, (_navPanel.Width - Dpi.Scaled(30)) / 2)
+                    : Math.Max(0, _navPanel.Width - Dpi.Scaled(38)),
+                    compact ? Dpi.Scaled(62) : Dpi.Scaled(20), Dpi.Scaled(30), Dpi.Scaled(28));
+                _sidebarToggle.Text = compact ? "\u203A" : "\u2039";
+                _sidebarToggle.AccessibleName = compact ? "Expand sidebar" : "Collapse sidebar";
+                if (_sidebarTips != null)
+                    _sidebarTips.SetToolTip(_sidebarToggle, compact ? "Expand sidebar" : "Collapse sidebar");
+            }
+            if (_sidebarFooter != null)
+            {
+                int footerH = compact ? Dpi.Scaled(108) : Dpi.Scaled(118);
+                _sidebarFooter.SetBounds(0, Math.Max(0, _navPanel.ClientSize.Height - footerH),
+                    _navPanel.ClientSize.Width, footerH);
+                int actionW = compact ? Dpi.Scaled(36) : Math.Max(Dpi.Scaled(80), _sidebarFooter.Width - Dpi.Scaled(28));
+                int actionX = compact ? Math.Max(0, (_sidebarFooter.Width - actionW) / 2) : Dpi.Scaled(14);
+                _themeBtn.SetBounds(actionX, Dpi.Scaled(14), actionW, Dpi.Scaled(34));
+                _exitBtn.SetBounds(actionX, Dpi.Scaled(56), actionW, Dpi.Scaled(34));
+                _themeBtn.Text = compact ? (_theme.Dark ? "\u263C" : "\u263E")
+                    : (_theme.Dark ? "\u263C  Light mode" : "\u263E  Dark mode");
+                _exitBtn.Text = compact ? "\u23FB" : "\u23FB  Quit Hub";
+                _sidebarVersion.Visible = !compact;
+                _sidebarVersion.SetBounds(Dpi.Scaled(14), Dpi.Scaled(96),
+                    Math.Max(1, _sidebarFooter.Width - Dpi.Scaled(28)), Dpi.Scaled(16));
             }
             SizeDashChildren();
             _navPanel.Invalidate();
         }
 
-        private void PaintSidebar(object s, PaintEventArgs e)
+        private void ToggleSidebarManually()
         {
-            var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var p = new Pen(_theme.Line, 1f))
-                g.DrawLine(p, _navPanel.Width - 1, 0, _navPanel.Width - 1, Height);
+            // A click on an automatic collapse is an explicit expand request;
+            // otherwise the user is toggling a persistent manual preference.
+            if (_sidebarAutoCollapsed)
+            {
+                _sidebarAutoCollapsed = false;
+                _sidebarManualCollapsed = false;
+                SetSidebarWidth(_expandedSidebarWidth);
+            }
+            else
+            {
+                _sidebarManualCollapsed = !_sidebarManualCollapsed;
+                SetSidebarWidth(_sidebarManualCollapsed ? Dpi.Scaled(64) : _expandedSidebarWidth);
+            }
+            SaveState();
+        }
+
+        private void SetSidebarWidth(int width)
+        {
+            if (_navPanel == null) return;
+            _sidebarWidth = Math.Max(Dpi.Scaled(56), Math.Min(Dpi.Scaled(360), width));
+            if (_navPanel.Width != _sidebarWidth) _navPanel.Width = _sidebarWidth;
+            LayoutSidebar();
+        }
+
+        private void ApplyResponsiveSidebar()
+        {
+            if (_navPanel == null || IsDisposed) return;
+            int narrow = Dpi.Scaled(980);
+            int roomy = Dpi.Scaled(1080);
+            int width = ClientSize.Width;
+            if (!_sidebarManualCollapsed && !_sidebarAutoCollapsed && width < narrow)
+            {
+                _sidebarAutoCollapsed = true;
+                SetSidebarWidth(Dpi.Scaled(64));
+            }
+            else if (_sidebarAutoCollapsed && width >= roomy)
+            {
+                _sidebarAutoCollapsed = false;
+                SetSidebarWidth(_expandedSidebarWidth);
+            }
+        }
+
+        private void BuildSidebarFooter()
+        {
+            _sidebarFooter = new DbPanel();
+            _sidebarFooter.BackColor = _theme.Side;
+            _sidebarFooter.Paint += delegate (object s, PaintEventArgs e)
+            {
+                using (var p = new Pen(_theme.Line, 1f))
+                    e.Graphics.DrawLine(p, Dpi.Scaled(14), 0,
+                        Math.Max(Dpi.Scaled(14), _sidebarFooter.Width - Dpi.Scaled(14)), 0);
+            };
+            _navPanel.Controls.Add(_sidebarFooter);
+
+            _themeBtn = new FlatButton();
+            _themeBtn.Kind = 3;
+            _themeBtn.Font = new Font("Segoe UI Semibold", 9f);
+            _themeBtn.Radius = Dpi.Scaled(7);
+            _themeBtn.AccessibleName = "Switch appearance theme";
+            _themeBtn.Click += delegate { ToggleTheme(); };
+            _sidebarFooter.Controls.Add(_themeBtn);
+
+            _exitBtn = new FlatButton();
+            _exitBtn.Kind = 0;
+            _exitBtn.Font = new Font("Segoe UI Semibold", 9f);
+            _exitBtn.Radius = Dpi.Scaled(7);
+            _exitBtn.AccessibleName = "Quit Hub";
+            _exitBtn.Click += delegate { ExitApp(); };
+            _sidebarFooter.Controls.Add(_exitBtn);
+
+            _sidebarVersion = new Label();
+            _sidebarVersion.Text = "Hub 2.0";
+            _sidebarVersion.Font = new Font("Segoe UI", 8f);
+            _sidebarVersion.ForeColor = _theme.Muted;
+            _sidebarVersion.BackColor = _theme.Side;
+            _sidebarVersion.TextAlign = ContentAlignment.MiddleCenter;
+            _sidebarFooter.Controls.Add(_sidebarVersion);
+
+            _sidebarTips = new ToolTip();
+            _sidebarTips.SetToolTip(_themeBtn, _theme.Dark ? "Switch to light mode" : "Switch to dark mode");
+            _sidebarTips.SetToolTip(_exitBtn, "Quit Hub completely");
         }
 
         private Panel BuildStatusBar()
@@ -1511,43 +1118,10 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             _stampLabel.BackColor = _theme.Side;
             _stampLabel.AutoSize = true;
             _stampLabel.Text = "";
-            _stampLabel.Location = new Point(_sidebarWidth + Dpi.Scaled(14), Dpi.Scaled(8));
+            _stampLabel.Dock = DockStyle.Right;
+            _stampLabel.Padding = new Padding(0, 0, Dpi.Scaled(16), 0);
+            _stampLabel.TextAlign = ContentAlignment.MiddleRight;
             bar.Controls.Add(_stampLabel);
-
-            _themeBtn = new FlatButton();
-            _themeBtn.Kind = 3;
-            _themeBtn.Font = new Font("Segoe UI", 9f);
-            _themeBtn.Size = new Size(Dpi.Scaled(96), Dpi.Scaled(24));
-            _themeBtn.Radius = Dpi.Scaled(6);
-            _themeBtn.Text = _theme.Dark ? "\u263C Light" : "\u263E Dark";
-            _themeBtn.Click += delegate { ToggleTheme(); };
-            bar.Controls.Add(_themeBtn);
-
-            _exitBtn = new FlatButton();
-            _exitBtn.Kind = 3;
-            _exitBtn.Font = new Font("Segoe UI", 9f);
-            _exitBtn.Size = new Size(Dpi.Scaled(60), Dpi.Scaled(24));
-            _exitBtn.Radius = Dpi.Scaled(6);
-            _exitBtn.Text = "Exit";
-            _exitBtn.Click += delegate { ExitApp(); };
-            bar.Controls.Add(_exitBtn);
-
-            var ver = new Label();
-            ver.Font = new Font("Segoe UI", 9f);
-            ver.ForeColor = _theme.Muted;
-            ver.BackColor = _theme.Side;
-            ver.AutoSize = true;
-            ver.Text = "Hub v2.0";
-            ver.Location = new Point(0, Dpi.Scaled(8));
-            bar.Controls.Add(ver);
-            EventHandler layoutBar = delegate
-            {
-                ver.Location = new Point(bar.Width - ver.Width - Dpi.Scaled(12), Dpi.Scaled(8));
-                _themeBtn.Location = new Point(bar.Width - _themeBtn.Width - ver.Width - Dpi.Scaled(24), Dpi.Scaled(5));
-                _exitBtn.Location = new Point(_themeBtn.Left - _exitBtn.Width - Dpi.Scaled(8), Dpi.Scaled(5));
-            };
-            bar.Resize += layoutBar;
-            layoutBar(null, EventArgs.Empty);
 
             Controls.Add(bar);
             return bar;
@@ -1573,13 +1147,35 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             return l;
         }
 
+        private Panel PageHeader(string title, string subtitle)
+        {
+            var header = new DbPanel();
+            header.Dock = DockStyle.Top;
+            header.Height = Dpi.Scaled(56);
+            header.BackColor = _theme.Bg;
+            var titleLabel = new Label();
+            titleLabel.Text = title;
+            titleLabel.Font = new Font("Segoe UI Semibold", 16f);
+            titleLabel.ForeColor = _theme.Text;
+            titleLabel.BackColor = _theme.Bg;
+            titleLabel.AutoSize = true;
+            titleLabel.Location = new Point(0, Dpi.Scaled(1));
+            header.Controls.Add(titleLabel);
+            var subLabel = new Label();
+            subLabel.Text = subtitle;
+            subLabel.Font = new Font("Segoe UI", 9f);
+            subLabel.ForeColor = _theme.Muted;
+            subLabel.BackColor = _theme.Bg;
+            subLabel.AutoSize = true;
+            subLabel.Location = new Point(0, Dpi.Scaled(30));
+            header.Controls.Add(subLabel);
+            return header;
+        }
+
         private Panel BuildDashPage()
         {
             var page = PageShell();
-            var header = new Panel();
-            header.Dock = DockStyle.Top;
-            header.Height = Dpi.Scaled(44);
-            header.BackColor = _theme.Bg;
+            var header = PageHeader("Dashboard", "A clear view of devices, projects, and the next useful action.");
             _apkCheck = new CheckBox();
             _apkCheck.Text = "Also build Android APK";
             _apkCheck.Font = new Font("Segoe UI", 9.5f);
@@ -1589,11 +1185,6 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             _apkCheck.Dock = DockStyle.Right;
             _apkCheck.Padding = new Padding(0, Dpi.Scaled(8), Dpi.Scaled(4), 0);
             header.Controls.Add(_apkCheck);
-            var h1 = SectionLabel("Overview");
-            h1.Dock = DockStyle.Left;
-            h1.Padding = new Padding(0, Dpi.Scaled(2), 0, 0);
-            header.Controls.Add(h1);
-
             _dash = new SlimFlowPanel();
             _dash.Dock = DockStyle.Fill;
             _dash.FlowDirection = FlowDirection.TopDown;
@@ -1622,8 +1213,14 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                 // constant slack avoids width oscillation at the exact boundary.
                 for (int pass = 0; pass < 3; pass++)
                 {
+                    // Reserve the vertical scrollbar width unconditionally. A
+                    // FlowLayoutPanel computes its child widths before the
+                    // vertical bar is finalized; using the full ClientSize at
+                    // that point makes the children a few pixels too wide and
+                    // creates a horizontal bar on the next layout pass.
                     int w = Math.Max(Dpi.Scaled(320),
-                        _dash.ClientSize.Width - _dash.Padding.Left - _dash.Padding.Right - Dpi.Scaled(3));
+                        _dash.ClientSize.Width - _dash.Padding.Left - _dash.Padding.Right
+                        - SystemInformation.VerticalScrollBarWidth - Dpi.Scaled(6));
                     foreach (Control c in _dash.Controls)
                     {
                         if (c is Card || c is FlowLayoutPanel || c is TableLayoutPanel) c.Width = w;
@@ -1634,17 +1231,10 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                 foreach (Control c in _dash.Controls)
                     totalH += c.Height + c.Margin.Top + c.Margin.Bottom;
                 bool needScroll = totalH > _dash.ClientSize.Height;
-                if (_dash.HorizontalScroll.Visible)
-                {
-                    // FlowLayoutPanel keeps a stale horizontal range after the
-                    // children shrink; a clean AutoScroll cycle clears it
-                    _dash.AutoScroll = false;
-                    _dash.AutoScroll = needScroll;
-                }
-                else if (_dash.AutoScroll != needScroll)
-                {
-                    _dash.AutoScroll = needScroll;
-                }
+                // Keep the scrolling style stable during resize. Toggling
+                // AutoScroll here forces a native scrollbar recreation and
+                // causes the visible page to flash.
+                _dash.AutoScrollMinSize = new Size(0, Math.Max(0, totalH));
                 _dash.HorizontalScroll.Visible = false;
             }
             finally { _sizingDash = false; }
@@ -1672,6 +1262,7 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
         private Panel BuildHealthPage()
         {
             var page = PageShell();
+            var header = PageHeader("Health Docs", "Review pending files, keep ignored items tidy, and import with confidence.");
             var toolbar = new DbPanel();
             toolbar.Dock = DockStyle.Top;
             toolbar.Height = Dpi.Scaled(84);
@@ -1679,11 +1270,11 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             _healthToolbar = toolbar;
 
             _segPending = SegButton("Pending", true);
-            _segPending.Click += delegate { if (_showIgnored) { _showIgnored = false; ApplyHealth(); } };
+            _segPending.Click += delegate { if (_showIgnored) { _showIgnored = false; ApplyHealth(true); } };
             toolbar.Controls.Add(_segPending);
 
             _segIgnored = SegButton("Ignored", false);
-            _segIgnored.Click += delegate { if (!_showIgnored) { _showIgnored = true; ApplyHealth(); } };
+            _segIgnored.Click += delegate { if (!_showIgnored) { _showIgnored = true; ApplyHealth(true); } };
             toolbar.Controls.Add(_segIgnored);
 
             _search = new TextBox();
@@ -1692,7 +1283,7 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             _search.ForeColor = _theme.Text;
             _search.Font = new Font("Segoe UI", 10f);
             Native.SendMessage(_search.Handle, Native.EM_SETCUEBANNER, 1, "Search files or people…");
-            _search.TextChanged += delegate { ApplyHealth(); };
+            _search.TextChanged += delegate { ApplyHealth(true); };
             toolbar.Controls.Add(_search);
 
             _sort = new ComboBox();
@@ -1706,7 +1297,7 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             _sort.DrawItem += DrawSortItem;
             _sort.Items.AddRange(new object[] { "Sort: Name", "Sort: Person", "Sort: Size" });
             _sort.SelectedIndex = 0;
-            _sort.SelectedIndexChanged += delegate { ApplyHealth(); };
+            _sort.SelectedIndexChanged += delegate { ApplyHealth(true); };
             DarkScroll(_sort, "combo");
             toolbar.Controls.Add(_sort);
 
@@ -1733,8 +1324,6 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
 
             toolbar.Resize += delegate { LayoutHealthToolbar(toolbar); };
             LayoutHealthToolbar(toolbar);
-            page.Controls.Add(toolbar);
-
             var listCard = new Card();
             listCard.Dock = DockStyle.Fill;
             listCard.Padding = new Padding(1);
@@ -1808,7 +1397,6 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                 null, delegate { IgnoreOrRestoreSelected(); });
             _docs.ContextMenuStrip = menu;
             listCard.Controls.Add(_docs);
-            page.Controls.Add(listCard);
             UpdateHealthToolbarLabels();
             listCard.BringToFront();
 
@@ -1825,6 +1413,9 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             {
                 _healthEmpty.Location = new Point((listCard.Width - _healthEmpty.Width) / 2, (listCard.Height - _healthEmpty.Height) / 2);
             };
+            page.Controls.Add(listCard);
+            page.Controls.Add(toolbar);
+            page.Controls.Add(header);
             return page;
         }
 
@@ -1908,10 +1499,12 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
         private void UpdateHealthToolbarLabels()
         {
             if (_healthToolbar != null) LayoutHealthToolbar(_healthToolbar);
+            int selected = (_docs != null) ? _docs.SelectedIndices.Count : 0;
+            if (_ignoreBtn != null) _ignoreBtn.Enabled = selected > 0;
             if (_ignoreMenuItem != null)
             {
-                int n = (_docs != null) ? _docs.SelectedIndices.Count : 0;
-                _ignoreMenuItem.Text = (_showIgnored ? "Restore" : "Ignore") + (n > 1 ? " " + n : "");
+                _ignoreMenuItem.Text = (_showIgnored ? "Restore" : "Ignore") + (selected > 1 ? " " + selected : "");
+                _ignoreMenuItem.Enabled = selected > 0;
             }
         }
 
@@ -2036,11 +1629,7 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
         private Panel BuildAppsPage()
         {
             var page = PageShell();
-            var header = new Panel();
-            header.Dock = DockStyle.Top;
-            header.Height = Dpi.Scaled(40);
-            header.BackColor = _theme.Bg;
-            header.Controls.Add(SectionLabel("Apps — one-click launch"));
+            var header = PageHeader("Apps", "Launch your configured tools and workspaces from one compact view.");
             _apps = new SlimFlowPanel();
             _apps.Dock = DockStyle.Fill;
             _apps.AutoScroll = true;
@@ -2105,7 +1694,8 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             {
                 // ClientSize already excludes any visible scrollbar; small slack
                 // avoids width oscillation at the exact boundary
-                int avail = _apps.ClientSize.Width - padH - Dpi.Scaled(3);
+                int avail = _apps.ClientSize.Width - padH
+                    - SystemInformation.VerticalScrollBarWidth - Dpi.Scaled(6);
                 if (avail < Dpi.Scaled(200)) return;
                 int minCard = Dpi.Scaled(260);
                 int cols = Math.Max(1, (avail + gap) / (minCard + gap));
@@ -2121,21 +1711,18 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                 }
                 int rows = (count + cols - 1) / cols;
                 int totalH = _apps.Padding.Top + rows * (Dpi.Scaled(84) + gap);
-                bool needScroll = totalH > _apps.ClientSize.Height;
-                if (_apps.AutoScroll != needScroll) _apps.AutoScroll = needScroll;
+                _apps.AutoScrollMinSize = new Size(0, Math.Max(0, totalH));
             }
         }
 
         private Panel BuildLogPage()
         {
             var page = PageShell();
+            var header = PageHeader("Activity", "Recent work, watcher events, and task output.");
             var toolbar = new DbPanel();
             toolbar.Dock = DockStyle.Top;
-            toolbar.Height = Dpi.Scaled(48);
+            toolbar.Height = Dpi.Scaled(44);
             toolbar.BackColor = _theme.Bg;
-            var lbl = SectionLabel("Activity");
-            lbl.Dock = DockStyle.Left;
-            toolbar.Controls.Add(lbl);
 
             _autoscrollBtn = GhostButton("Auto-scroll: on", Dpi.Scaled(134));
             _autoscrollBtn.Click += delegate
@@ -2153,11 +1740,17 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                 try { Clipboard.SetText(_log.Text); SafeLog("[gui] log copied to clipboard"); } catch { }
             };
             toolbar.Controls.Add(copyBtn);
+            _cancelTaskBtn = GhostButton("Cancel current task", Dpi.Scaled(142));
+            _cancelTaskBtn.Enabled = false;
+            _cancelTaskBtn.Click += delegate { CancelCurrentTask(); };
+            toolbar.Controls.Add(_cancelTaskBtn);
             toolbar.Resize += delegate
             {
                 int right = toolbar.Width - Dpi.Scaled(4);
                 int top = Math.Max(0, (toolbar.Height - copyBtn.Height) / 2);
                 int gap = Dpi.Scaled(8);
+                _cancelTaskBtn.Location = new Point(Math.Max(0, right - _cancelTaskBtn.Width), top);
+                right -= _cancelTaskBtn.Width + gap;
                 copyBtn.Location = new Point(right - copyBtn.Width, top); right -= copyBtn.Width + gap;
                 clearBtn.Location = new Point(right - clearBtn.Width, top); right -= clearBtn.Width + gap;
                 _autoscrollBtn.Location = new Point(right - _autoscrollBtn.Width, top);
@@ -2205,17 +1798,14 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             page.Controls.Add(card);
             card.BringToFront();
             page.Controls.Add(toolbar);
+            page.Controls.Add(header);
             return page;
         }
 
         private Panel BuildSettingsPage()
         {
             var page = PageShell();
-            var header = new Panel();
-            header.Dock = DockStyle.Top;
-            header.Height = Dpi.Scaled(40);
-            header.BackColor = _theme.Bg;
-            header.Controls.Add(SectionLabel("Settings \u2014 Configuration & Migration"));
+            var header = PageHeader("Settings", "Manage roots, projects, and app shortcuts without leaving Hub.");
 
             _settingsFlow = new SlimFlowPanel();
             _settingsFlow.Dock = DockStyle.Fill;
@@ -2242,7 +1832,8 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                 for (int pass = 0; pass < 2; pass++)
                 {
                     int w = Math.Max(Dpi.Scaled(320),
-                        _settingsFlow.ClientSize.Width - _settingsFlow.Padding.Left - _settingsFlow.Padding.Right - Dpi.Scaled(3));
+                        _settingsFlow.ClientSize.Width - _settingsFlow.Padding.Left - _settingsFlow.Padding.Right
+                        - SystemInformation.VerticalScrollBarWidth - Dpi.Scaled(6));
                     foreach (Control c in _settingsFlow.Controls)
                     {
                         if (c is Card || c is Panel)
@@ -2259,6 +1850,13 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                         }
                     }
                 }
+                int totalH = _settingsFlow.Padding.Top;
+                foreach (Control c in _settingsFlow.Controls)
+                    totalH += c.Height + c.Margin.Top + c.Margin.Bottom;
+                _settingsFlow.AutoScrollMinSize = new Size(0, totalH);
+                // AutoScroll remains enabled for the lifetime of the page;
+                // toggling it recreates the scrollbar and produces flicker.
+                _settingsFlow.HorizontalScroll.Maximum = 0;
                 _settingsFlow.HorizontalScroll.Visible = false;
             }
             finally { _sizingSettings = false; }
@@ -2267,6 +1865,16 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
         private void ApplySettings()
         {
             if (_settingsFlow == null) return;
+            string settingsSignature = "";
+            try
+            {
+                string configPath = Path.Combine(_baseDir, "config.json");
+                var fi = new FileInfo(configPath);
+                settingsSignature = fi.Exists ? fi.LastWriteTimeUtc.Ticks.ToString() + ":" + fi.Length.ToString() : "missing";
+            }
+            catch { settingsSignature = DateTime.UtcNow.Ticks.ToString(); }
+            if (settingsSignature == _lastSettingsSignature) return;
+            _lastSettingsSignature = settingsSignature;
             _settingsFlow.SuspendLayout();
             ClearContainer(_settingsFlow);
 
@@ -2390,9 +1998,7 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                         if (pd == null) { pd = new Dictionary<string, object>(); cfg["projects"] = pd; }
                         var newP = new Dictionary<string, object>();
                         newP["path"] = dlg.ProjPath;
-                        var tasks = new Dictionary<string, object>();
-                        if (!string.IsNullOrEmpty(dlg.BuildCmd)) tasks["build"] = dlg.BuildCmd;
-                        if (!string.IsNullOrEmpty(dlg.ApkCmd)) tasks["build:apk"] = dlg.ApkCmd;
+                        var tasks = BuildEditedTasks(null, dlg.BuildCmd, dlg.ApkCmd);
                         if (tasks.Count > 0) newP["tasks"] = tasks;
                         if (!string.IsNullOrEmpty(dlg.DeployDir)) newP["deploy_dir"] = dlg.DeployDir;
                         if (!string.IsNullOrEmpty(dlg.DeployExe)) newP["deploy_exe"] = dlg.DeployExe;
@@ -2577,7 +2183,7 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             if (data != null && data.ContainsKey("tasks"))
             {
                 var tasks = data["tasks"] as Dictionary<string, object>;
-                if (tasks != null && tasks.ContainsKey("build")) cmd = tasks["build"].ToString();
+                    if (tasks != null && tasks.ContainsKey("build")) cmd = ConfigCommandText(tasks["build"]);
             }
             else if (data != null && data.ContainsKey("build_script")) cmd = data["build_script"].ToString();
 
@@ -2609,14 +2215,14 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                         if (pd != null)
                         {
                             var pDict = new Dictionary<string, object>();
+                            if (capturedData != null)
+                                foreach (var kv in capturedData) pDict[kv.Key] = kv.Value;
                             pDict["path"] = dlg.ProjPath;
-                            var tasks = new Dictionary<string, object>();
-                            if (!string.IsNullOrEmpty(dlg.BuildCmd)) tasks["build"] = dlg.BuildCmd;
-                            if (!string.IsNullOrEmpty(dlg.ApkCmd)) tasks["build:apk"] = dlg.ApkCmd;
-                            if (tasks.Count > 0) pDict["tasks"] = tasks;
-                            if (!string.IsNullOrEmpty(dlg.DeployDir)) pDict["deploy_dir"] = dlg.DeployDir;
-                            if (!string.IsNullOrEmpty(dlg.DeployExe)) pDict["deploy_exe"] = dlg.DeployExe;
-                            if (!string.IsNullOrEmpty(dlg.BuildOutput)) pDict["build_output"] = dlg.BuildOutput;
+                            var tasks = BuildEditedTasks(capturedData, dlg.BuildCmd, dlg.ApkCmd);
+                            if (tasks.Count > 0) pDict["tasks"] = tasks; else pDict.Remove("tasks");
+                            if (!string.IsNullOrEmpty(dlg.DeployDir)) pDict["deploy_dir"] = dlg.DeployDir; else pDict.Remove("deploy_dir");
+                            if (!string.IsNullOrEmpty(dlg.DeployExe)) pDict["deploy_exe"] = dlg.DeployExe; else pDict.Remove("deploy_exe");
+                            if (!string.IsNullOrEmpty(dlg.BuildOutput)) pDict["build_output"] = dlg.BuildOutput; else pDict.Remove("build_output");
                             pd[capturedName] = pDict;
                             SaveRawConfig(cfg);
                         }
@@ -2745,9 +2351,26 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
 
         private void SelectPage(int idx)
         {
+            if (idx < 0 || idx >= _pages.Count) return;
             _page = idx;
-            for (int i = 0; i < _pages.Count; i++)
-                _pages[i].Visible = i == idx;
+            if (_content != null && _content.IsHandleCreated)
+                Native.SendMessage(_content.Handle, 0x000B, 0, 0); // WM_SETREDRAW
+            try
+            {
+                _content.SuspendLayout();
+                for (int i = 0; i < _pages.Count; i++)
+                    _pages[i].Visible = i == idx;
+            }
+            finally
+            {
+                _content.ResumeLayout(true);
+                if (_content != null && _content.IsHandleCreated)
+                {
+                    Native.SendMessage(_content.Handle, 0x000B, 1, 0);
+                    _content.Invalidate(true);
+                    _content.Update();
+                }
+            }
             for (int i = 0; i < _navItems.Count; i++)
             {
                 _navItems[i].Active = i == idx;
@@ -2791,6 +2414,7 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                     {
                         var d = _json.Deserialize<Dictionary<string, object>>(st);
                         _status = d;
+                        AppendRecentOperations(d);
                         _pending = GetList(d, "health_pending");
                         _ignoredList = GetStringList(d, "health_ignored");
                         _lastJson = st;
@@ -2807,6 +2431,19 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             });
         }
 
+        private void AppendRecentOperations(Dictionary<string, object> status)
+        {
+            foreach (var op in GetList(status, "recent_operations"))
+            {
+                string id = GetStr(op, "id");
+                if (string.IsNullOrEmpty(id) || !_operationHistoryIds.Add(id)) continue;
+                string subject = GetStr(op, "project");
+                if (string.IsNullOrEmpty(subject)) subject = GetStr(op, "task");
+                SafeLog("[operation " + id + "] " + GetStr(op, "status") + " "
+                    + GetStr(op, "kind") + " " + subject + " @ " + GetStr(op, "started_at"));
+            }
+        }
+
         private void ApplyAll()
         {
             try
@@ -2818,7 +2455,7 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             }
             catch { }
             ApplyDashboard();
-            ApplyHealth();
+            ApplyHealth(false);
             ApplySettings();
             UpdateNavBadge();
             UpdateStatusBar();
@@ -2826,13 +2463,26 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
 
         private void ApplyDashboard()
         {
+            string dashboardSignature = "";
+            try
+            {
+                dashboardSignature = _json.Serialize(new object[] {
+                    GetList(_status, "conduit_devices"), GetDict(_status, "projects"),
+                    GetList(_status, "health_pending"), GetBool(_status, "watcher_running"),
+                    GetInt(_status, "watch_interval_seconds"), GetStr(_status, "cloud_sync")
+                });
+            }
+            catch { dashboardSignature = Convert.ToString(_status); }
+            if (dashboardSignature == _lastDashboardSignature) return;
+            _lastDashboardSignature = dashboardSignature;
             _dash.SuspendLayout();
             ClearContainer(_dash);
             _deviceCards.Clear();
             _dash.Controls.Add(BuildTilesRow());
 
-            var devices = LoadConduitDevicesDirect();
-            MergeConduitSyncInfo(devices);
+            // Device state is supplied by Hub's status contract; the GUI never
+            // reads Conduit files or databases directly.
+            var devices = GetList(_status, "conduit_devices");
             if (devices != null && devices.Count > 0)
             {
                 var devSec = SectionLabel("Devices");
@@ -2914,7 +2564,8 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             row.Controls.Add(t1);
 
             bool watch = GetBool(_status, "watcher_running");
-            var t2 = new StatTile(watch ? "Running" : "Stopped", "watcher \u00b7 8s",
+            int watchSeconds = Math.Max(1, GetInt(_status, "watch_interval_seconds"));
+            var t2 = new StatTile(watch ? "Running" : "Stopped", "watcher \u00b7 " + watchSeconds + "s",
                 watch ? "Stop" : "Start");
             t2.ValueColor = watch ? _theme.Ok : _theme.Danger;
             t2.SetIcon(watch ? "\u25CF" : "\u25CB");
@@ -3018,8 +2669,10 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             meta.AutoSize = false;
             meta.AutoEllipsis = true;
             meta.TextAlign = ContentAlignment.MiddleLeft;
+            var lastOperation = GetDict(p, "last_operation");
+            string operationText = lastOperation != null ? "  \u00b7  last " + GetStr(lastOperation, "status") : "";
             meta.Text = "build " + GetStr(p, "last_build") + "  \u00b7  backup " + GetStr(p, "last_backup")
-                + (repo ? "  \u00b7  commit " + GetStr(p, "commit_date") : "");
+                + operationText + (repo ? "  \u00b7  commit " + GetStr(p, "commit_date") : "");
             meta.Location = new Point(Dpi.Scaled(20), Dpi.Scaled(46));
             meta.Size = new Size(card.Width - Dpi.Scaled(40), Dpi.Scaled(20));
             card.Controls.Add(meta);
@@ -3084,152 +2737,6 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             // labels must never paint over the buttons if geometry ever overlaps again
             meta.SendToBack();
             return card;
-        }
-
-        private void UpdateDeviceCardsOnly()
-        {
-            if (_dash == null || _dash.IsDisposed || !IsHandleCreated) return;
-            var devices = LoadConduitDevicesDirect();
-            if (devices == null) devices = new List<Dictionary<string, object>>();
-            MergeConduitSyncInfo(devices);
-
-            if (devices.Count != _deviceCards.Count)
-            {
-                ApplyDashboard();
-                return;
-            }
-
-            for (int i = 0; i < devices.Count; i++)
-            {
-                if (i < _deviceCards.Count && _deviceCards[i] != null && !_deviceCards[i].IsDisposed)
-                {
-                    _deviceCards[i].UpdateState(devices[i]);
-                }
-            }
-        }
-
-        // last_sync / recent_files come from Conduit's transfer_history.db, which
-        // only the Python side can read (hub status --json); splice them into the
-        // live device list loaded straight from Conduit's config.json.
-        private void MergeConduitSyncInfo(List<Dictionary<string, object>> devices)
-        {
-            var listed = GetList(_status, "conduit_devices");
-            if (listed == null || listed.Count == 0 || devices == null) return;
-            foreach (var dev in devices)
-            {
-                string id = GetStr(dev, "device_id");
-                foreach (var src in listed)
-                {
-                    if (GetStr(src, "device_id") != id) continue;
-                    dev["last_sync"] = GetStr(src, "last_sync");
-                    dev["recent_files"] = GetList(src, "recent_files");
-                    break;
-                }
-            }
-        }
-
-        private List<Dictionary<string, object>> LoadConduitDevicesDirect()
-        {
-            var list = new List<Dictionary<string, object>>();
-            try
-            {
-                string p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Conduit", "config.json");
-                if (!File.Exists(p)) return list;
-
-                string jsonStr;
-                using (var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                using (var sr = new StreamReader(fs, Encoding.UTF8))
-                {
-                    jsonStr = sr.ReadToEnd();
-                }
-
-                var cfg = _json.Deserialize<Dictionary<string, object>>(jsonStr);
-                if (cfg == null) return list;
-
-                var peers = GetList(cfg, "pairedPeers");
-                var snapshots = GetDict(cfg, "deviceStatusSnapshots");
-                var folderPairs = GetList(cfg, "folderPairs");
-
-                foreach (var peer in peers)
-                {
-                    string devId = GetStr(peer, "deviceId");
-                    var snap = snapshots != null ? GetDict(snapshots, devId) : null;
-                    int pairsCount = 0;
-                    if (folderPairs != null)
-                    {
-                        foreach (var fp in folderPairs)
-                            if (GetStr(fp, "peerDeviceId") == devId) pairsCount++;
-                    }
-
-                    string connAt = snap != null ? GetStr(snap, "connectedAt") : "";
-                    string discAt = snap != null ? GetStr(snap, "lastDisconnectedAt") : "";
-                    string recAt = snap != null ? (GetStr(snap, "statusReceivedAt") != "" ? GetStr(snap, "statusReceivedAt") : GetStr(snap, "lastSeenAt")) : "";
-
-                    DateTime lastSeenDt = DateTime.MinValue;
-                    string lastSeenStr = "never";
-                    if (!string.IsNullOrEmpty(recAt))
-                    {
-                        DateTime dt;
-                        if (DateTime.TryParse(recAt, out dt))
-                        {
-                            lastSeenDt = dt;
-                            var span = DateTime.Now - dt;
-                            if (span.TotalSeconds < 60) lastSeenStr = "just now";
-                            else if (span.TotalMinutes < 60) lastSeenStr = (int)span.TotalMinutes + "m ago";
-                            else if (span.TotalHours < 24) lastSeenStr = (int)span.TotalHours + "h ago";
-                            else lastSeenStr = (int)span.TotalDays + "d ago";
-                        }
-                        else lastSeenStr = "recent";
-                    }
-
-                    bool isConnected = false;
-                    if (!string.IsNullOrEmpty(connAt))
-                    {
-                        if (string.IsNullOrEmpty(discAt) || string.CompareOrdinal(connAt, discAt) > 0)
-                        {
-                            // Conduit writes snapshots only on change, so stale lastSeen
-                            // does not mean offline; trust connect/disconnect events
-                            // (24h guard for unclean shutdowns).
-                            if (lastSeenDt != DateTime.MinValue)
-                            {
-                                isConnected = (DateTime.Now - lastSeenDt).TotalSeconds < 86400;
-                            }
-                            else isConnected = true;
-                        }
-                    }
-
-                    int batPct = snap != null ? GetInt(snap, "batteryPct") : 0;
-                    string powerState = snap != null ? GetStr(snap, "powerState") : "unknown";
-
-                    double availBytes = snap != null ? GetDouble(snap, "storageAvailableBytes") : 0;
-                    double totalBytes = snap != null ? GetDouble(snap, "storageTotalBytes") : 0;
-                    double freeGb = availBytes > 0 ? Math.Round(availBytes / (1024.0 * 1024.0 * 1024.0), 1) : 0;
-                    double totalGb = totalBytes > 0 ? Math.Round(totalBytes / (1024.0 * 1024.0 * 1024.0), 1) : 0;
-
-                    var health = snap != null ? GetDict(snap, "conduitHealth") : null;
-                    bool powerSaver = health != null && GetBool(health, "powerSaverMode");
-                    bool optWarn = health != null && GetBool(health, "batteryOptimizationWarning");
-                    bool srvRunning = health == null || GetBool(health, "isServiceRunning");
-
-                    var dev = new Dictionary<string, object>();
-                    dev["device_id"] = devId;
-                    dev["name"] = GetStr(peer, "name");
-                    dev["platform"] = GetStr(peer, "platform");
-                    dev["connected"] = isConnected;
-                    dev["battery_pct"] = batPct;
-                    dev["power_state"] = powerState;
-                    dev["storage_free_gb"] = freeGb;
-                    dev["storage_total_gb"] = totalGb;
-                    dev["folder_pairs_count"] = pairsCount;
-                    dev["power_saver"] = powerSaver;
-                    dev["battery_opt_warning"] = optWarn;
-                    dev["service_running"] = srvRunning;
-                    dev["last_seen"] = lastSeenStr;
-                    list.Add(dev);
-                }
-            }
-            catch { }
-            return list;
         }
 
         internal class DeviceCard : Card
@@ -3457,8 +2964,13 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             }
         }
 
-        private void ApplyHealth()
+        private void ApplyHealth(bool force)
         {
+            string healthSignature = "";
+            try { healthSignature = _json.Serialize(new object[] { _pending, _ignoredList }); }
+            catch { healthSignature = Convert.ToString(_pending) + Convert.ToString(_ignoredList); }
+            if (!force && healthSignature == _lastHealthSignature) return;
+            _lastHealthSignature = healthSignature;
             var src = new List<DocRow>();
             if (_showIgnored)
             {
@@ -3549,13 +3061,12 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                 watch ? _theme.OkSoft : _theme.DangerSoft, watch ? _theme.Ok : _theme.Danger);
         }
 
-        // The 8s data refresh only makes sense while the health watcher is
-        // running, so keep the poll timer in sync with its state. After stopping
-        // the watcher the GUI stops polling entirely; starting it resumes.
+        // Keep the poll timer interval aligned with the status contract.
         private void SyncPollTimer()
         {
             if (_pollTimer == null || _status == null) return;
-            _pollTimer.Enabled = GetBool(_status, "watcher_running");
+            _pollTimer.Interval = Math.Max(1000, GetInt(_status, "watch_interval_seconds") * 1000);
+            _pollTimer.Enabled = true;
         }
 
         // ---------------- theme ----------------
@@ -3672,6 +3183,7 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                 return;
             }
             _busy = true;
+            SetCancelEnabled(true);
             string origText = null;
             if (srcBtn != null)
             {
@@ -3686,6 +3198,7 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                 BeginInvokeIfReady(delegate
                 {
                     _busy = false;
+                    SetCancelEnabled(false);
                     if (srcBtn != null) { srcBtn.Enabled = true; srcBtn.Text = origText; }
                     SafeLog("[hub] finished (exit " + rc + ")");
                     _lastRefresh = DateTime.Now;
@@ -3726,6 +3239,7 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                 return;
             }
             _busy = true;
+            SetCancelEnabled(true);
             string origText = null;
             if (srcBtn != null)
             {
@@ -3741,6 +3255,7 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                 BeginInvokeIfReady(delegate
                 {
                     _busy = false;
+                    SetCancelEnabled(false);
                     if (srcBtn != null) { srcBtn.Enabled = true; srcBtn.Text = origText; }
                     SafeLog("[hub] finished (" + argSets.Count + " item(s))");
                     _lastRefresh = DateTime.Now;
@@ -3780,18 +3295,28 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             {
                 using (Process p = Process.Start(MakePsi(hubArgs)))
                 {
-                    p.OutputDataReceived += delegate (object s, DataReceivedEventArgs e)
+                    lock (_processGate) _activeProcess = p;
+                    SetCancelEnabled(true);
+                    try
                     {
-                        if (e.Data != null) SafeLog(e.Data);
-                    };
-                    p.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e)
+                        p.OutputDataReceived += delegate (object s, DataReceivedEventArgs e)
+                        {
+                            if (e.Data != null) SafeLog(e.Data);
+                        };
+                        p.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e)
+                        {
+                            if (e.Data != null) SafeLog(e.Data);
+                        };
+                        p.BeginOutputReadLine();
+                        p.BeginErrorReadLine();
+                        p.WaitForExit();
+                        return p.ExitCode;
+                    }
+                    finally
                     {
-                        if (e.Data != null) SafeLog(e.Data);
-                    };
-                    p.BeginOutputReadLine();
-                    p.BeginErrorReadLine();
-                    p.WaitForExit();
-                    return p.ExitCode;
+                        lock (_processGate)
+                            if (ReferenceEquals(_activeProcess, p)) _activeProcess = null;
+                    }
                 }
             }
             catch (Exception ex)
@@ -3799,6 +3324,27 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                 SafeLog("[error] " + ex.Message);
                 return -1;
             }
+        }
+
+        private void SetCancelEnabled(bool enabled)
+        {
+            Action a = delegate { if (_cancelTaskBtn != null && !_cancelTaskBtn.IsDisposed) _cancelTaskBtn.Enabled = enabled; };
+            if (InvokeRequired) { try { BeginInvoke(a); } catch { } } else a();
+        }
+
+        private void CancelCurrentTask()
+        {
+            Process p;
+            lock (_processGate) p = _activeProcess;
+            if (p == null || p.HasExited) { SetCancelEnabled(false); return; }
+            try
+            {
+                using (var killer = Process.Start(new ProcessStartInfo("taskkill.exe", "/PID " + p.Id + " /T /F")
+                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
+                { killer.WaitForExit(3000); }
+                SafeLog("[gui] cancellation requested for task " + p.Id);
+            }
+            catch (Exception ex) { SafeLog("[error] cancellation failed: " + ex.Message); }
         }
 
         private string RunCapture(string[] hubArgs)
@@ -3959,22 +3505,98 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
             return new Dictionary<string, object>();
         }
 
+        private Dictionary<string, object> BuildEditedTasks(Dictionary<string, object> originalProject, string build, string apk)
+        {
+            var result = new Dictionary<string, object>();
+            var original = GetDict(originalProject, "tasks");
+            if (original != null)
+                foreach (var kv in original) result[kv.Key] = kv.Value;
+            SetEditedTask(result, original, "build", build);
+            SetEditedTask(result, original, "build:apk", apk);
+            return result;
+        }
+
+        private void SetEditedTask(Dictionary<string, object> target, Dictionary<string, object> original, string name, string command)
+        {
+            if (string.IsNullOrEmpty(command)) { target.Remove(name); return; }
+            object value;
+            if (original != null && original.TryGetValue(name, out value) && ConfigCommandText(value) == command)
+                target[name] = value;
+            else target[name] = command;
+        }
+
+        internal static string ConfigCommandText(object value)
+        {
+            var d = value as Dictionary<string, object>;
+            if (d != null)
+            {
+                object command;
+                return d.TryGetValue("command", out command) ? ConfigCommandText(command) : "";
+            }
+            if (value is string) return value.ToString();
+            var sequence = value as System.Collections.IEnumerable;
+            if (sequence != null)
+            {
+                var parts = new List<string>();
+                foreach (object item in sequence)
+                {
+                    string text = item != null ? item.ToString() : "";
+                    parts.Add(text.IndexOfAny(new[] { ' ', '\t', '"' }) >= 0
+                        ? "\"" + text.Replace("\"", "\\\"") + "\"" : text);
+                }
+                return string.Join(" ", parts.ToArray());
+            }
+            return value != null ? value.ToString() : "";
+        }
+
         private void SaveRawConfig(Dictionary<string, object> cfg)
         {
+            string tempPath = null;
             try
             {
-                string p = Path.Combine(_baseDir, "config.json");
                 string jsonStr = FormatJson(_json.Serialize(cfg));
-                File.WriteAllText(p, jsonStr, Encoding.UTF8);
-                SafeLog("[gui] Saved configuration to config.json");
+                tempPath = Path.Combine(Path.GetTempPath(), "hub-config-" + Guid.NewGuid().ToString("N") + ".json");
+                File.WriteAllText(tempPath, jsonStr, new UTF8Encoding(false));
+                string output;
+                int rc = RunCaptureWithExitCode(new[] { "config", "apply", tempPath }, out output);
+                if (rc != 0)
+                {
+                    SafeLog("[error] Configuration rejected (exit " + rc + "): " + output.Trim());
+                    return;
+                }
+                SafeLog("[gui] Configuration applied");
                 BuildAppsCards();
                 RefreshData();
                 ApplySettings();
             }
             catch (Exception ex)
             {
-                SafeLog("[error] Failed to save config.json: " + ex.Message);
+                SafeLog("[error] Failed to apply configuration: " + ex.Message);
             }
+            finally
+            {
+                if (!string.IsNullOrEmpty(tempPath))
+                {
+                    try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                }
+            }
+        }
+
+        private int RunCaptureWithExitCode(string[] hubArgs, out string output)
+        {
+            output = "";
+            try
+            {
+                using (Process p = Process.Start(MakePsi(hubArgs)))
+                {
+                    string so = p.StandardOutput.ReadToEnd();
+                    string se = p.StandardError.ReadToEnd();
+                    p.WaitForExit();
+                    output = string.IsNullOrEmpty(so) ? se : so;
+                    return p.ExitCode;
+                }
+            }
+            catch (Exception ex) { output = ex.Message; return -1; }
         }
 
         private string ResolveVars(string val, Dictionary<string, object> cfg = null)
@@ -4575,8 +4197,8 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                 var tasks = data.ContainsKey("tasks") ? data["tasks"] as Dictionary<string, object> : null;
                 if (tasks != null)
                 {
-                    if (tasks.ContainsKey("build")) curBuild = tasks["build"].ToString();
-                    if (tasks.ContainsKey("build:apk")) curApk = tasks["build:apk"].ToString();
+                    if (tasks.ContainsKey("build")) curBuild = MainForm.ConfigCommandText(tasks["build"]);
+                    if (tasks.ContainsKey("build:apk")) curApk = MainForm.ConfigCommandText(tasks["build:apk"]);
                 }
                 else if (data.ContainsKey("build_script"))
                 {
@@ -4877,12 +4499,26 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                 try
                 {
                     MainForm sf = new MainForm();
+                    sf.WindowState = FormWindowState.Normal;
+                    sf.Size = sf.MinimumSize;
+                    int requestedWidth, requestedHeight;
+                    if (args.Length > 3 && int.TryParse(args[3], out requestedWidth)
+                        && args.Length > 4 && int.TryParse(args[4], out requestedHeight))
+                    {
+                        sf.Size = new Size(Math.Max(sf.MinimumSize.Width, Dpi.Scaled(requestedWidth)),
+                            Math.Max(sf.MinimumSize.Height, Dpi.Scaled(requestedHeight)));
+                    }
+                    sf.StartPosition = FormStartPosition.Manual;
+                    sf.Location = new Point(Dpi.Scaled(24), Dpi.Scaled(24));
                     if (args.Length > 2)
                     {
                         int tab;
                         if (int.TryParse(args[2], out tab)) sf.PreselectTab(tab);
                     }
+                    sf.TopMost = true;
                     sf.Show();
+                    sf.Activate();
+                    sf.BringToFront();
                     for (int i = 0; i < 25; i++)
                     {
                         Application.DoEvents();
@@ -4890,7 +4526,11 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                     }
                     using (Bitmap bmp = new Bitmap(sf.Width, sf.Height))
                     {
-                        sf.DrawToBitmap(bmp, new Rectangle(0, 0, sf.Width, sf.Height));
+                        // Capture the real composed window, including non-client
+                        // chrome and owner-drawn controls. DrawToBitmap omits
+                        // portions of some docked pages and can hide layout bugs.
+                        using (Graphics capture = Graphics.FromImage(bmp))
+                            capture.CopyFromScreen(sf.Bounds.Location, Point.Empty, sf.Size);
                         string outPath = Path.GetFullPath(args[1]);
                         string dir = Path.GetDirectoryName(outPath);
                         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
@@ -4902,6 +4542,7 @@ if (m.Msg == SlimScroll.WM_NCPAINT)
                 catch (Exception ex)
                 {
                     Console.WriteLine("[screenshot-error] " + ex);
+                    Environment.ExitCode = 1;
                 }
                 return;
             }

@@ -1,11 +1,12 @@
-import json
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from . import config, notify, util
+from . import atomic, config, locks, notify, util
+
+WATCHER_RESOURCE = "watcher-single-instance"
 
 
 def _lock_path():
@@ -13,26 +14,13 @@ def _lock_path():
     return config.DATA_DIR / "watcher.lock"
 
 
+def _stop_path():
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    return config.DATA_DIR / "watcher.stop"
+
+
 def _index_path():
     return config.DATA_DIR / "watcher_index.json"
-
-
-def _acquire_lock():
-    lock = _lock_path()
-    if lock.exists():
-        try:
-            pid = int(lock.read_text().strip())
-            out = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}"],
-                capture_output=True, text=True,
-            ).stdout
-            if str(pid) in out and pid != os.getpid():
-                print(f"Watcher already running (pid {pid}).")
-                return False
-        except (ValueError, OSError):
-            pass
-    lock.write_text(str(os.getpid()))
-    return True
 
 
 def _scan(watch_root):
@@ -48,8 +36,7 @@ def _scan(watch_root):
             continue
         try:
             st = p.stat()
-            age = time.time() - st.st_mtime
-            if age < 5:
+            if time.time() - st.st_mtime < 5:
                 continue
             found[str(p.relative_to(root))] = f"{st.st_size}:{st.st_mtime_ns}"
         except OSError:
@@ -57,104 +44,133 @@ def _scan(watch_root):
     return found
 
 
-def run_loop():
-    if not _acquire_lock():
-        return 1
-    cfg = config.load()
-    interval = int(cfg.get("watch_interval_seconds", 8))
-    watch_root = str(cfg["health_watch_dir"])
-    ipath = _index_path()
-    first_run = not ipath.exists()
-    known = {}
-    if ipath.exists():
-        with open(ipath, "r", encoding="utf-8") as f:
-            known = json.load(f)
-    current = _scan(watch_root)
-    util.log_line(f"Watcher started on {watch_root} ({len(current)} files)")
-    if first_run:
-        util.log_line(f"Baseline established: {len(current)} file(s)")
-        notify.toast("Hub watcher started",
-                     f"Watching {len(current)} existing files")
-    else:
-        new_items = {k: v for k, v in current.items() if k not in known}
-        if new_items:
-            persons = sorted({k.split("\\")[0].split("/")[0] for k in new_items})
-            notify.toast(
-                "Hub watcher started",
-                f"{len(new_items)} unimported health doc(s): {', '.join(persons)}",
-            )
-            util.log_line(f"Startup pending: {len(new_items)} file(s)")
-    known.update(current)
-    with open(ipath, "w", encoding="utf-8") as f:
-        json.dump(known, f)
+def _load_known():
+    value = atomic.load_json(_index_path(), default={}, use_last_good=True)
+    return value if isinstance(value, dict) else {}
+
+
+def _save_known(known):
+    atomic.write_json(_index_path(), known, indent=None, keep_last_good=True)
+
+
+def _stage_manifest(reason):
     try:
-        while True:
-            time.sleep(interval)
+        from . import healthsync
+        count = healthsync.stage_manifest()
+        util.log_line(f"Manifest staged ({reason}): {count} pending")
+        return count
+    except Exception as exc:
+        util.log_line(f"Manifest stage failed ({reason}): {exc}")
+        return None
+
+
+def run_loop():
+    owned = False
+    try:
+        with locks.resource_lock(WATCHER_RESOURCE):
+            owned = True
+            stop_path = _stop_path()
+            stop_path.unlink(missing_ok=True)
+            atomic.write_text(_lock_path(), str(os.getpid()))
+            cfg = config.load(reload=True)
+            interval = max(2, int(cfg.get("watch_interval_seconds", 8)))
+            watch_root = str(cfg["health_watch_dir"])
+            known = _load_known()
             current = _scan(watch_root)
-            new_items = {k: v for k, v in current.items() if known.get(k) != v}
-            gone = [k for k in known if k not in current]
-            if new_items:
-                by_person = {}
-                for k in new_items:
-                    person = k.split("\\")[0].split("/")[0]
-                    by_person.setdefault(person, 0)
-                    by_person[person] += 1
-                summary = ", ".join(f"{p} x{n}" for p, n in sorted(by_person.items()))
-                total = len(new_items)
-                notify.toast(
-                    "New health document(s)",
-                    f"{total} file(s) staged - {summary}. Run 'hub health' to review.",
-                )
-                for k in new_items:
-                    util.log_line(f"NEW: {k}")
-                known.update(new_items)
-                with open(ipath, "w", encoding="utf-8") as f:
-                    json.dump(known, f)
-                try:
-                    from . import healthsync as _hs
-                    _hs.stage_manifest()
-                    util.log_line(f"Manifest staged: {len(new_items)} new")
-                except Exception as e:
-                    util.log_line(f"Manifest stage failed: {e}")
-            elif gone:
-                for k in gone:
-                    known.pop(k, None)
-                with open(ipath, "w", encoding="utf-8") as f:
-                    json.dump(known, f)
-                try:
-                    from . import healthsync as _hs
-                    _hs.stage_manifest()
-                    util.log_line(f"Manifest updated: {len(gone)} removed")
-                except Exception as e:
-                    util.log_line(f"Manifest update failed: {e}")
-    except KeyboardInterrupt:
-        pass
+            first_run = not _index_path().exists()
+            util.log_line(f"Watcher started on {watch_root} ({len(current)} files)")
+            pending = _stage_manifest("startup")
+            if first_run:
+                notify.toast("Hub watcher started",
+                             f"Watching {len(current)} existing files")
+            else:
+                changed = {k: v for k, v in current.items() if known.get(k) != v}
+                if changed and pending:
+                    notify.toast("Hub watcher started",
+                                 f"{pending} health document(s) need review")
+            known = current
+            _save_known(known)
+
+            while not stop_path.exists():
+                slept = 0.0
+                while slept < interval and not stop_path.exists():
+                    delay = min(0.5, interval - slept)
+                    time.sleep(delay)
+                    slept += delay
+                if stop_path.exists():
+                    break
+
+                # Settings changes take effect without restarting the watcher.
+                cfg = config.load(reload=True)
+                interval = max(2, int(cfg.get("watch_interval_seconds", 8)))
+                new_root = str(cfg["health_watch_dir"])
+                if new_root != watch_root:
+                    watch_root = new_root
+                    known = {}
+                    util.log_line(f"Watcher reconfigured -> {watch_root}")
+
+                current = _scan(watch_root)
+                changed = {k: v for k, v in current.items() if known.get(k) != v}
+                gone = [k for k in known if k not in current]
+                if changed or gone:
+                    for key in sorted(changed):
+                        util.log_line(f"NEW/CHANGED: {key}")
+                    for key in sorted(gone):
+                        util.log_line(f"REMOVED: {key}")
+                    known = current
+                    _save_known(known)
+                    pending = _stage_manifest(
+                        f"{len(changed)} changed, {len(gone)} removed"
+                    )
+                    if changed:
+                        by_person = {}
+                        for key in changed:
+                            person = key.split("\\")[0].split("/")[0]
+                            by_person[person] = by_person.get(person, 0) + 1
+                        summary = ", ".join(
+                            f"{person} x{count}"
+                            for person, count in sorted(by_person.items())
+                        )
+                        notify.toast(
+                            "Health documents changed",
+                            f"{len(changed)} file(s): {summary}. "
+                            f"{pending if pending is not None else '?'} pending review.",
+                        )
+            return 0
+    except locks.ResourceBusy:
+        print("Watcher already running.")
+        return 2
+    except Exception as exc:
+        util.log_line(f"WATCHER CRASHED: {exc}")
+        notify.toast("Hub watcher stopped", str(exc))
+        return 1
     finally:
-        lock = _lock_path()
-        if lock.exists():
+        if owned:
             try:
-                if int(lock.read_text().strip()) == os.getpid():
-                    lock.unlink()
-            except (ValueError, OSError):
+                pid_path = _lock_path()
+                if pid_path.exists() and pid_path.read_text().strip() == str(os.getpid()):
+                    pid_path.unlink()
+                _stop_path().unlink(missing_ok=True)
+            except OSError:
                 pass
-        util.log_line("Watcher stopped")
-    return 0
+            util.log_line("Watcher stopped")
 
 
 def stop():
-    lock = _lock_path()
-    if not lock.exists():
+    if not locks.resource_is_locked(WATCHER_RESOURCE):
+        _lock_path().unlink(missing_ok=True)
+        _stop_path().unlink(missing_ok=True)
         print("Watcher is not running.")
         return 0
-    try:
-        pid = int(lock.read_text().strip())
-    except ValueError:
-        lock.unlink()
-        return 0
-    subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
-    lock.unlink(missing_ok=True)
-    print(f"Stopped watcher (pid {pid}).")
-    return 0
+    atomic.write_text(_stop_path(), f"requested by {os.getpid()}")
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        if not locks.resource_is_locked(WATCHER_RESOURCE):
+            print("Watcher stopped gracefully.")
+            return 0
+        time.sleep(0.2)
+    print("Watcher did not stop within 15 seconds; no process was force-killed.")
+    return 1
 
 
 def _startup_cmd_path():
@@ -168,10 +184,10 @@ def install_task():
     entry = Path(__file__).resolve().parent.parent / "watcher_entry.py"
     cmd_path = _startup_cmd_path()
     cmd_path.parent.mkdir(parents=True, exist_ok=True)
-    cmd_path.write_text(
+    atomic.write_text(
+        cmd_path,
         "@echo off\r\n"
-        f'start "" "{pythonw}" "{entry}"\r\n',
-        encoding="utf-8",
+        f'start "" /b "{pythonw}" "{entry}"\r\n',
     )
     print(f"[hub] Startup entry installed: {cmd_path}")
     print("[hub] Active next login. Start now with: hub watch start")
@@ -183,32 +199,15 @@ def uninstall_task():
     if cmd_path.exists():
         cmd_path.unlink()
         print("[hub] Startup entry removed.")
-    stop()
-    return 0
-
-
-def _pid_alive(pid):
-    try:
-        out = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}"],
-            capture_output=True, text=True,
-        ).stdout
-        return str(pid) in out
-    except OSError:
-        return False
+    return stop()
 
 
 def start_detached():
-    lock = _lock_path()
-    if lock.exists():
-        try:
-            pid = int(lock.read_text().strip())
-        except ValueError:
-            pid = 0
-        if pid and _pid_alive(pid):
-            print(f"Watcher already running (pid {pid}).")
-            return 0
-        lock.unlink()
+    if locks.resource_is_locked(WATCHER_RESOURCE):
+        pid = _watcher_pid()
+        print(f"Watcher already running{f' (pid {pid})' if pid else ''}.")
+        return 0
+    _stop_path().unlink(missing_ok=True)
     pythonw = Path(sys.executable).parent / "pythonw.exe"
     entry = Path(__file__).resolve().parent.parent / "watcher_entry.py"
     subprocess.Popen([str(pythonw), str(entry)], close_fds=True)
@@ -216,19 +215,20 @@ def start_detached():
     return 0
 
 
+def _watcher_pid():
+    if not locks.resource_is_locked(WATCHER_RESOURCE):
+        return None
+    try:
+        return int(_lock_path().read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
 def task_status():
     installed = _startup_cmd_path().exists()
+    running = locks.resource_is_locked(WATCHER_RESOURCE)
+    pid = _watcher_pid() if running else None
     print(f"Startup autostart: {'yes' if installed else 'no'}")
-    lock = _lock_path()
-    running = None
-    if lock.exists():
-        try:
-            pid = int(lock.read_text().strip())
-            if _pid_alive(pid):
-                running = pid
-            else:
-                lock.unlink()
-        except ValueError:
-            lock.unlink()
-    print(f"Running: {'yes (pid %s)' % running if running else 'no'}")
+    print(f"Running: {'yes' if running else 'no'}"
+          + (f" (pid {pid})" if pid else ""))
     return 0

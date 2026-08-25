@@ -33,8 +33,8 @@ All configuration lives in `config.json` and supports recursive `${VAR}` and `%V
     "conduit": {
       "path": "${DEV_ROOT}\\Projects\\Conduit Synced",
       "tasks": {
-        "build": "flutter build windows --release",
-        "build:apk": "flutter build apk --release"
+        "build": {"command": "flutter build windows --release", "timeout_minutes": 30, "requires": ["flutter"], "outputs": ["build\\windows"]},
+        "build:apk": {"command": "flutter build apk --release", "env": {"CI": "1"}}
       },
       "deploy_dir": "${APPS_ROOT}\\Release",
       "deploy_exe": "conduit.exe",
@@ -46,6 +46,10 @@ All configuration lives in `config.json` and supports recursive `${VAR}` and `%V
 
 - **Migrating to a new PC/Drive:** Open the **Settings** tab in Hub GUI (or edit `"variables"` in `config.json`) and update your root paths (`DEV_ROOT`, `MEGA_ROOT`, `APPS_ROOT`). All dependent project paths, deployment targets, and watch directories update automatically.
 - **Adding new projects:** Add any repository through the **Settings** tab or `config.json` with arbitrary shell build tasks.
+
+Task values may be command strings or structured objects. Structured tasks can
+declare `requires`, `timeout_minutes`, `outputs`, and `env`; the Settings editor
+preserves this metadata when the displayed command is unchanged.
 
 ## Commands
 
@@ -69,15 +73,25 @@ All configuration lives in `config.json` and supports recursive `${VAR}` and `%V
 | `hub health --open` | Launches Family Health Hub |
 | `hub open <app>` | Launch keyring / pocket / chatgpt / antigravity / opencode / conduit / fhh / cloudsync |
 | `hub doctor` | Validate every configured path |
+| `hub config validate` | Validate configuration without changing the active file |
+| `hub config apply <file>` | Atomically validate and install a candidate configuration; rejected candidates leave the active config unchanged |
+| `hub run <project> <task>` | Run any configured task with requirements, timeout, and output checks |
+| `hub routine [name]` | List or run a repeatable cross-project workflow |
+| `hub recent` / `hub logs <id>` / `hub retry <id>` | Inspect and retry durable operations |
+| `hub restore <project> <archive> --to <new-dir>` | Safely restore a verified source archive without touching the live project |
+| `hub bootstrap [--apply]` | Audit or repair the local runtime and compile the GUI |
+| `hub diagnostics [output.zip]` | Create a sanitized support bundle; private logs are opt-in |
+| `hub schedule list\|install\|remove` | Manage daily named-routine schedules |
 
 ## Watcher
 
 `hub watch install` adds a Startup-folder entry so the health-doc watcher
-starts at login. It polls `MEGA\Documents\Health` every 30 s and shows a
+starts at login. It polls `MEGA\Documents\Health` every 8 s by default and shows a
 Windows toast when new documents appear.
 
 - `hub watch start|stop` - control it manually
 - `hub watch status` - autostart + running state
+- stopping is lock-safe and only releases the single-instance watcher owned by Hub
 
 Health docs flow: Hub stages pending documents into
 `%LOCALAPPDATA%\FamilyHealthHub\hub_inbox.json`; `hub open fhh` (and the
@@ -89,11 +103,23 @@ The ignore list is shared between both apps.
 
 - Never touches `health.db` or anything inside FHH's own backup mirror;
   reconciliation is purely read-only SHA-256 comparison.
-- Backups are additive zips plus a `_hub_manifest.txt` (branch, commit,
-  dirty-file count) and prune to the newest 5.
-- Deploys keep the full previous Release as `<project>_release_prev.zip`
-  next to the deploy folder for instant rollback.
+- Backups are verified additive zips plus a `_hub_manifest.txt` (branch, commit,
+  dirty-file count). Retention keeps recent, daily, weekly, and monthly recovery
+  points. Restore always targets a new directory
+  (`hub restore <project> <archive> --to <new-dir>`), never overwriting a source.
+- Deploys use atomic release directories and keep the previous verified release
+  for rollback (`hub rollback <project>`).
 - `hub sync` previews unless `--apply` is given.
+
+## Operations and routines
+
+Builds, backups, restores, deploy rollbacks, configured tasks, routines, and
+cloud syncs write a durable operation journal. `hub recent` shows operation IDs, status, kind,
+subject, start time, and log location; `hub retry <operation-id>` retries a
+failed operation when its inputs are still valid. The GUI Activity tab displays
+this compact history alongside live child output (live output is not persisted
+as a complete transcript). Structured `routines` in configuration group named
+tasks for repeatable workflows.
 
 ## Rebuilding the GUI
 
@@ -127,4 +153,3 @@ py -m venv .venv
 
 All paths live in `config.json`. State (build/backup timestamps, hash caches)
 lives in `%LOCALAPPDATA%\Hub\`.
-

@@ -5,7 +5,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import config
+from . import atomic, config
 
 
 def state_path():
@@ -15,16 +15,13 @@ def state_path():
 
 def load_state():
     p = state_path()
-    if p.exists():
-        with open(p, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return {}
+    value = atomic.load_json(p, default={}, use_last_good=True)
+    return value if isinstance(value, dict) else {}
 
 
 def save_state(state):
     p = state_path()
-    with open(p, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2)
+    atomic.write_json(p, state, keep_last_good=True)
 
 
 def record(section, name):
@@ -38,23 +35,36 @@ def last_record(section, name):
     return datetime.fromisoformat(raw) if raw else None
 
 
-def run(cmd, cwd=None, shell=None):
-    if isinstance(cmd, str):
-        print(f"[hub] $ {cmd}", flush=True)
-        result = subprocess.run(
-            cmd,
-            shell=True if shell is None else shell,
-            cwd=str(cwd) if cwd else None,
-            stdin=subprocess.DEVNULL,
-        )
-    else:
-        print(f"[hub] $ {' '.join(str(c) for c in cmd)}", flush=True)
-        result = subprocess.run(
-            [str(c) for c in cmd],
-            shell=False if shell is None else shell,
-            cwd=str(cwd) if cwd else None,
-            stdin=subprocess.DEVNULL,
-        )
+def run(cmd, cwd=None, shell=None, timeout=None, env=None):
+    run_env = None
+    if env:
+        import os
+        run_env = os.environ.copy()
+        run_env.update({str(k): str(v) for k, v in env.items()})
+    try:
+        if isinstance(cmd, str):
+            print(f"[hub] $ {cmd}", flush=True)
+            result = subprocess.run(
+                cmd,
+                shell=True if shell is None else shell,
+                cwd=str(cwd) if cwd else None,
+                stdin=subprocess.DEVNULL,
+                timeout=timeout,
+                env=run_env,
+            )
+        else:
+            print(f"[hub] $ {' '.join(str(c) for c in cmd)}", flush=True)
+            result = subprocess.run(
+                [str(c) for c in cmd],
+                shell=False if shell is None else shell,
+                cwd=str(cwd) if cwd else None,
+                stdin=subprocess.DEVNULL,
+                timeout=timeout,
+                env=run_env,
+            )
+    except subprocess.TimeoutExpired:
+        print(f"[hub] command timed out after {timeout}s")
+        return 124
     try:
         import sys
         sys.stdout.flush()
@@ -142,7 +152,16 @@ def log_line(message):
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     line = f"{datetime.now().isoformat(timespec='seconds')} {message}"
     print(line)
-    with open(config.DATA_DIR / "hub.log", "a", encoding="utf-8") as f:
+    log_path = config.DATA_DIR / "hub.log"
+    try:
+        if log_path.exists() and log_path.stat().st_size > 5 * (1 << 20):
+            rotated = config.DATA_DIR / "hub.log.1"
+            if rotated.exists():
+                rotated.unlink()
+            log_path.replace(rotated)
+    except OSError:
+        pass
+    with open(log_path, "a", encoding="utf-8") as f:
         f.write(line + "\n")
 
 

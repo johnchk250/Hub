@@ -1,9 +1,10 @@
 import argparse
+import json
 import subprocess
 import sys
 from pathlib import Path
 
-from hubcore import backups, builds, config, healthsync, status, watcher
+from hubcore import atomic, backups, bootstrap, builds, config, diagnostics, healthsync, operations, scheduler, status, taskengine, watcher
 
 
 def main():
@@ -21,11 +22,18 @@ def main():
 
     p_rb = sub.add_parser("rollback", help="Restore previous deployed release")
     p_rb.add_argument("project", help="Project name to roll back")
+    p_rb.add_argument("--archive", help="Specific verified release archive")
 
     p_bk = sub.add_parser("backup", help="Create versioned source backup")
     p_bk.add_argument("project", nargs="?", default="all",
                       help="Project name or 'all'")
     p_bk.add_argument("--list", action="store_true", help="List existing archives")
+
+    p_restore = sub.add_parser("restore", help="Restore a source backup to a safe new directory")
+    p_restore.add_argument("project")
+    p_restore.add_argument("archive", help="Archive filename or absolute path")
+    p_restore.add_argument("--to", required=True, dest="destination",
+                           help="New or empty destination; live source is never overwritten")
 
     p_sync = sub.add_parser("sync", help="Cloud Sync across MEGA/OneDrive/Google")
     p_sync.add_argument("--apply", action="store_true",
@@ -55,6 +63,46 @@ def main():
 
     sub.add_parser("doctor", help="Validate all configured paths")
 
+    p_devices = sub.add_parser("devices", help="Show Conduit device adapter data")
+    p_devices.add_argument("--json", action="store_true")
+
+    p_run = sub.add_parser("run", help="Run any configured project task")
+    p_run.add_argument("project")
+    p_run.add_argument("task")
+
+    p_routine = sub.add_parser("routine", help="Run or list cross-project routines")
+    p_routine.add_argument("name", nargs="?", default=None)
+
+    p_recent = sub.add_parser("recent", help="Show durable operation history")
+    p_recent.add_argument("--limit", type=int, default=20)
+    p_recent.add_argument("--json", action="store_true")
+
+    p_logs = sub.add_parser("logs", help="Show the log for an operation")
+    p_logs.add_argument("operation_id", type=int)
+
+    p_retry = sub.add_parser("retry", help="Retry a supported failed operation")
+    p_retry.add_argument("operation_id", type=int)
+
+    p_cfg = sub.add_parser("config", help="Validate, export, or atomically apply configuration")
+    p_cfg.add_argument("action", choices=["validate", "show", "export", "apply"])
+    p_cfg.add_argument("path", nargs="?", help="File for export/apply")
+
+    p_bootstrap = sub.add_parser("bootstrap", help="Audit or repair Hub on this machine")
+    p_bootstrap.add_argument("--apply", action="store_true",
+                             help="Create/update runtime and compile GUI")
+    p_bootstrap.add_argument("--install-watcher", action="store_true",
+                             help="Install login watcher when applying")
+
+    p_diag = sub.add_parser("diagnostics", help="Create a sanitized diagnostic bundle")
+    p_diag.add_argument("output", nargs="?", default="Hub-diagnostics.zip")
+    p_diag.add_argument("--include-logs", action="store_true",
+                        help="Include private activity log filenames")
+
+    p_schedule = sub.add_parser("schedule", help="Manage daily routine schedules")
+    p_schedule.add_argument("action", choices=["list", "install", "remove"])
+    p_schedule.add_argument("name", nargs="?")
+    p_schedule.add_argument("--at", dest="at_time", help="Daily time in HH:MM")
+
     p_w = sub.add_parser("watch", help="Health-doc watcher service")
     p_w.add_argument("action", choices=["install", "uninstall", "start", "stop", "status"])
 
@@ -71,7 +119,7 @@ def main():
     if args.cmd == "build":
         return builds.build(args.project, apk=args.apk)
     if args.cmd == "rollback":
-        return builds.rollback(args.project)
+        return builds.rollback(args.project, archive=args.archive)
     if args.cmd == "backup":
         if args.list:
             backups.list_backups(args.project)
@@ -83,6 +131,8 @@ def main():
             if backups.create_backup(n) != 0:
                 rc = 1
         return rc
+    if args.cmd == "restore":
+        return backups.restore_to(args.project, args.archive, args.destination)
     if args.cmd == "sync":
         return status.sync(apply=args.apply)
     if args.cmd == "status":
@@ -163,6 +213,98 @@ def main():
         return 0
     if args.cmd == "doctor":
         return status.doctor()
+    if args.cmd == "devices":
+        devices = status._conduit_devices()
+        if args.json:
+            print(json.dumps(devices))
+        else:
+            for device in devices:
+                state = "connected" if device.get("connected") else device.get("last_seen", "offline")
+                print(f"  {device.get('name', 'device'):<20} {state}")
+        return 0
+    if args.cmd == "run":
+        return taskengine.run_project_task(args.project, args.task)
+    if args.cmd == "routine":
+        routines = config.load().get("routines", {})
+        if not args.name:
+            if not routines:
+                print("No routines configured.")
+            for name, routine in routines.items():
+                steps = routine.get("steps", []) if isinstance(routine, dict) else routine
+                print(f"  {name:<20} {len(steps) if isinstance(steps, list) else 0} step(s)")
+            return 0
+        return taskengine.run_routine(args.name)
+    if args.cmd == "recent":
+        entries = operations.recent(args.limit)
+        if args.json:
+            print(json.dumps(entries))
+        else:
+            for entry in entries:
+                subject = entry.get("project") or entry.get("task") or ""
+                print(f"{entry['id']:>5}  {entry['status']:<11} {entry['kind']:<9} "
+                      f"{subject:<15} {entry['started_at']}")
+        return 0
+    if args.cmd == "logs":
+        entry = operations.get(args.operation_id)
+        if not entry:
+            print(f"Operation {args.operation_id} not found.")
+            return 1
+        path = Path(entry["log_path"])
+        print(path.read_text(encoding="utf-8") if path.exists() else "No log available.", end="")
+        return 0
+    if args.cmd == "retry":
+        return taskengine.retry(args.operation_id)
+    if args.cmd == "config":
+        raw = config.load_raw()
+        if args.action == "validate":
+            errors, warnings = config.validate(raw)
+            for warning in warnings:
+                print(f"WARNING: {warning}")
+            for error in errors:
+                print(f"ERROR: {error}")
+            print("Configuration valid." if not errors else
+                  f"Configuration invalid: {len(errors)} error(s).")
+            return 1 if errors else 0
+        if args.action in ("show", "export"):
+            payload = json.dumps(raw, indent=2, ensure_ascii=False) + "\n"
+            if args.action == "export" and args.path:
+                atomic.write_text(Path(args.path), payload)
+                print(f"Exported configuration -> {Path(args.path).resolve()}")
+            else:
+                print(payload, end="")
+            return 0
+        if args.action == "apply":
+            if not args.path:
+                print("Usage: hub config apply <json-file>")
+                return 1
+            candidate = atomic.load_json(Path(args.path), default=None)
+            if not isinstance(candidate, dict):
+                print("Configuration input is not valid JSON object.")
+                return 1
+            warnings = config.save_raw(candidate)
+            print("Configuration applied atomically.")
+            for warning in warnings:
+                print(f"WARNING: {warning}")
+            return 0
+    if args.cmd == "bootstrap":
+        return bootstrap.run(apply=args.apply,
+                             install_watcher=args.install_watcher)
+    if args.cmd == "diagnostics":
+        return diagnostics.create_bundle(args.output,
+                                         include_logs=args.include_logs)
+    if args.cmd == "schedule":
+        if args.action == "list":
+            return scheduler.list_schedules()
+        if not args.name:
+            print(f"Usage: hub schedule {args.action} <routine>"
+                  + (" --at HH:MM" if args.action == "install" else ""))
+            return 1
+        if args.action == "install":
+            if not args.at_time:
+                print("Schedule installation requires --at HH:MM.")
+                return 1
+            return scheduler.install(args.name, args.at_time)
+        return scheduler.remove(args.name)
     if args.cmd == "watch":
         actions = {
             "install": watcher.install_task,
@@ -176,4 +318,8 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (ValueError, OSError) as exc:
+        print(f"[hub] ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)

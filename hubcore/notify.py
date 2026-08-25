@@ -13,6 +13,8 @@ def toast(title, body):
 
 
 def _toast_powershell(title, body):
+    title = str(title).replace("'", "''")
+    body = str(body).replace("'", "''")
     script = (
         "[Windows.UI.Notifications.ToastNotificationManager,"
         " Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; "
