@@ -13,8 +13,8 @@
       "deploy_exe": "conduit.exe",
       "build_output": "build\\windows\\x64\\runner\\Release",
       "tasks": {
-        "build": "flutter build windows --release",
-        "build:apk": "flutter build apk --release"
+        "build": "flutter build windows --release --no-pub",
+        "build:apk": "flutter build apk --release --no-pub"
       }
     },
     "fhh": {
@@ -33,7 +33,7 @@
       "path": "${DEV_ROOT}\\Projects\\Finance OS Source",
       "type": "flutter",
       "tasks": {
-        "build": "flutter build windows --release"
+        "build": "flutter build windows --release --no-pub"
       }
     }
   },

@@ -1,5 +1,6 @@
 import os
 import shutil
+import subprocess
 import uuid
 import zipfile
 from pathlib import Path
@@ -168,15 +169,43 @@ def _run_task(task_name, task, proj):
     return rc
 
 
+def _resolve_flutter_dependencies(project_path):
+    try:
+        result = subprocess.run(
+            ["flutter", "pub", "get"],
+            cwd=str(project_path),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+        )
+    except OSError as exc:
+        print(f"[hub] Flutter dependency resolution failed: {exc}")
+        return 127
+    if result.returncode != 0:
+        output = "\n".join(part.rstrip() for part in
+                           (result.stdout, result.stderr) if part)
+        if output:
+            print(output)
+        print(f"[hub] Flutter dependency resolution failed with exit code {result.returncode}.")
+    return result.returncode
+
+
 def _run_build_steps(name, proj, apk=False, operation_id=None):
     tasks = proj.get("tasks", {})
     _java_env_setup()
+
+    if proj.get("type") == "flutter":
+        operations.update(operation_id, phase="dependencies",
+                          message="Resolving Flutter dependencies")
+        rc = _resolve_flutter_dependencies(proj["path"])
+        if rc != 0:
+            return rc
 
     operations.update(operation_id, phase="build", message="Running primary build")
     if "build" in tasks:
         rc = _run_task("build", tasks["build"], proj)
     elif proj.get("type") == "flutter":
-        rc = util.run(["flutter", "build", "windows", "--release"], cwd=proj["path"])
+        rc = util.run(["flutter", "build", "windows", "--release", "--no-pub"], cwd=proj["path"])
     elif proj.get("type") == "pyinstaller":
         script_name = proj.get("build_script", "Build-Windows-EXE.ps1")
         script = Path(proj["path"]) / script_name
@@ -199,7 +228,7 @@ def _run_build_steps(name, proj, apk=False, operation_id=None):
         if apk_task:
             rc = _run_task("build:apk", apk_task, proj)
         elif proj.get("type") == "flutter":
-            rc = util.run(["flutter", "build", "apk", "--release"], cwd=proj["path"])
+            rc = util.run(["flutter", "build", "apk", "--release", "--no-pub"], cwd=proj["path"])
         else:
             print(f"[hub] {name} has no Android build task; primary build completed.")
             rc = 0
