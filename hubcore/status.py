@@ -57,6 +57,52 @@ def _conduit_transfer_index(limit_per_peer=5):
     return index
 
 
+def _is_process_running(exe_name: str) -> bool:
+    """Fast (~1ms), zero-subprocess Windows process check via Toolhelp32."""
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        TH32CS_SNAPPROCESS = 0x00000002
+        INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        kernel32 = ctypes.windll.kernel32
+        snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if snap == INVALID_HANDLE_VALUE:
+            return True
+        try:
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            target = exe_name.lower()
+            if kernel32.Process32FirstW(snap, ctypes.byref(entry)):
+                while True:
+                    if entry.szExeFile.lower() == target:
+                        return True
+                    if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
+                        break
+            return False
+        finally:
+            kernel32.CloseHandle(snap)
+    except Exception:
+        return True
+
+
 def _conduit_devices():
     conduit_cfg_path = Path(os.environ.get("APPDATA", "")) / "Conduit" / "config.json"
     if not conduit_cfg_path.exists():
@@ -70,6 +116,7 @@ def _conduit_devices():
 
         devices = []
         transfers = _conduit_transfer_index()
+        conduit_running = _is_process_running("conduit.exe")
         for peer in peers:
             dev_id = peer.get("deviceId")
             snap = snapshots.get(dev_id, {})
@@ -89,10 +136,10 @@ def _conduit_devices():
                     last_seen_str = "recent"
 
             is_connected = False
-            if conn_at and (not disc_at or conn_at > disc_at):
+            if conduit_running and conn_at and (not disc_at or conn_at > disc_at):
                 # Conduit persists status snapshots only on change, so a stale
-                # lastSeenAt does not mean disconnected; trust the connect/
-                # disconnect events (24h guard for unclean shutdowns).
+                # lastSeenAt does not mean disconnected while conduit.exe is alive;
+                # require conduit.exe to actually be running + 24h guard.
                 if last_seen_dt:
                     diff_sec = (datetime.now() - last_seen_dt).total_seconds()
                     is_connected = diff_sec < 86400

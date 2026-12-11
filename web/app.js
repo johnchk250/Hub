@@ -210,7 +210,7 @@
         </div>
 
         <div class="card">
-          <div class="card-title"><span>Conduit Phone</span>${dev ? `<span class="pill ${dev.connected ? "ok" : ""}">${dev.connected ? "Connected" : esc(dev.last_seen)}</span>` : ""}</div>
+          <div class="card-title"><span>Conduit Phone</span>${dev ? `<span class="pill ${dev.connected ? "ok" : ""}">${dev.connected ? "Connected" : "Offline · " + esc(dev.last_seen)}</span>` : ""}</div>
           ${dev ? `
             <div class="kpi-val">${dev.battery_pct != null ? dev.battery_pct + "%" : "—"} <span style="font-size:12px;font-weight:500;color:var(--muted)">${esc(dev.power_state)}</span></div>
             <div class="kpi-sub">${dev.storage_free_gb != null ? `${dev.storage_free_gb} / ${dev.storage_total_gb} GB free` : ""} · synced ${esc(dev.last_sync)}</div>
