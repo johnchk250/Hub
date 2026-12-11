@@ -265,6 +265,7 @@ def collect(cfg: dict) -> dict:
         # Detect deploy drift: actual source code newer than deployed binary,
         # or uncommitted changes in a compiled/installed project (excludes pure .git/docs commits).
         deploy_drift = False
+        latest_code_ts = 0.0
         if deploy_ts:
             latest_code_ts = _latest_code_mtime(path, slug)
             if latest_code_ts and latest_code_ts > deploy_ts + 120:
@@ -325,36 +326,55 @@ def collect(cfg: dict) -> dict:
                 "action_payload": {"view": "settings"},
             })
         elif deploy_drift:
+            dep_age = util.human_age(datetime.fromtimestamp(deploy_ts))
+            if gi and gi["dirty"] > 0:
+                drift_detail = f"Deployed {dep_age} · {gi['dirty']} uncommitted change(s)"
+            elif latest_code_ts:
+                drift_detail = f"Deployed {dep_age} · source edited {util.human_age(datetime.fromtimestamp(latest_code_ts))}"
+            else:
+                drift_detail = f"Deployed {dep_age} · {rec['branch']}"
             actions.append({
                 "id": f"proj-drift-{pid}",
                 "severity": "warn",
                 "domain": domain,
                 "category": "deploy",
-                "title": f"{name}: source newer than deployed build",
-                "detail": f"Branch {rec['branch']} (dirty: {rec['dirty']}, commit {rec['commit_date']}) vs deployed {deploy_mtime_str}",
+                "title": f"{name}: deployed build behind source",
+                "detail": drift_detail,
                 "action_type": "build" if is_configured else "open_folder",
                 "action_payload": {"project": pid, "path": str(path)},
             })
         elif gi and gi["dirty"] > 0:
+            sample = ", ".join(gi["dirty_sample"][:3]) if gi["dirty_sample"] else gi["commit_date"]
             actions.append({
                 "id": f"proj-dirty-{pid}",
                 "severity": "info",
                 "domain": domain,
                 "category": "git",
                 "title": f"{name}: {gi['dirty']} uncommitted change(s)",
-                "detail": f"Branch {gi['branch']} · last commit {gi['commit_date']} — {gi['commit_subject'][:70]}",
+                "detail": f"{gi['branch']} · {sample}",
+                "action_type": "open_folder",
+                "action_payload": {"path": str(path)},
+            })
+        elif gi and gi["ahead"] > 0:
+            actions.append({
+                "id": f"proj-ahead-{pid}",
+                "severity": "info",
+                "domain": domain,
+                "category": "git",
+                "title": f"{name}: {gi['ahead']} unpushed commit(s)",
+                "detail": f"{gi['branch']} · {gi['commit_subject'][:72]}",
                 "action_type": "open_folder",
                 "action_payload": {"path": str(path)},
             })
 
-        if exists and is_configured and backup_count == 0 and last_backup == "never":
+        if exists and is_configured and (not gi or not gi["remote_url"]) and backup_count == 0 and last_backup == "never":
             actions.append({
                 "id": f"proj-nobackup-{pid}",
                 "severity": "warn",
                 "domain": domain,
                 "category": "backup",
-                "title": f"{name}: no Hub archive backup yet",
-                "detail": "Run a verified CRC source backup into Hub Archives.",
+                "title": f"{name}: no Git remote or archive backup",
+                "detail": "No remote repository or local zip backup found",
                 "action_type": "backup",
                 "action_payload": {"project": pid},
             })

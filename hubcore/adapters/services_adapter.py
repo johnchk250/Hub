@@ -138,8 +138,8 @@ def collect(cfg: dict) -> dict:
                 "severity": "critical",
                 "domain": dom,
                 "category": "service",
-                "title": f"Localhost port :{port} collision ({sname} & {conflict})",
-                "detail": "Assign distinct ports in Hub config to prevent startup failures.",
+                "title": f"Port :{port} conflict ({sname} vs {conflict})",
+                "detail": "Both services are assigned the same localhost port",
                 "action_type": "navigate",
                 "action_payload": {"view": "settings"},
             })
@@ -162,11 +162,11 @@ def collect(cfg: dict) -> dict:
     if wpid is None:
         actions.append({
             "id": "watcher-stopped",
-            "severity": "warn",
+            "severity": "info",
             "domain": "personal",
             "category": "watcher",
-            "title": "Hub health-doc watcher is stopped",
-            "detail": "Start watcher to receive instant alerts for new MEGA Health docs.",
+            "title": "Health watcher paused",
+            "detail": "Live MEGA\\Health monitoring is off",
             "action_type": "watcher_start",
             "action_payload": {},
         })

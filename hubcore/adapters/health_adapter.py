@@ -31,8 +31,8 @@ def collect(cfg: dict) -> dict:
             "severity": "warn",
             "domain": "personal",
             "category": "health",
-            "title": f"{len(pending)} health document(s) pending FHH import",
-            "detail": f"Family member(s): {', '.join(persons)}",
+            "title": f"{len(pending)} pending health doc(s) for FHH",
+            "detail": f"{', '.join(persons)} · {len(ignored)} ignored",
             "action_type": "navigate",
             "action_payload": {"view": "queues", "subtab": "health"},
         })

@@ -115,7 +115,7 @@ def collect(cfg: dict) -> dict:
                 "action_payload": {"view": "vaults"},
             })
 
-    if last_run_days > 3:
+    if last_run_days > 5:
         actions.append({
             "id": "cloudsync-stale",
             "severity": "warn",
