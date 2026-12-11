@@ -154,6 +154,8 @@ def _find_deploy_binary(proj_cfg: dict, path: Path) -> tuple[str, float]:
         candidates.append(path / "dist" / "VideoUnifierPro" / "VideoUnifierPro.exe")
     elif slug == "qcy-arcbuds-studio":
         candidates.append(path / "dist" / "QCY ArcBuds Studio.exe")
+    elif slug == "batterypulse":
+        candidates.append(path / "BatteryPulse.exe")
 
     for c in candidates:
         if c.exists():
@@ -232,6 +234,8 @@ def _default_tasks(path: Path, stack: str, configured_tasks: dict) -> dict:
         tasks["build:apk"] = "powershell -NoProfile -ExecutionPolicy Bypass -File build-apk.ps1"
     elif (path / "build_windows.bat").exists():
         tasks["build"] = "build_windows.bat"
+    elif (path / "build.bat").exists():
+        tasks["build"] = "build.bat"
     elif (path / "Cloud Sync.vbs").exists():
         tasks["sync:preview"] = "python cloud_sync.py"
         tasks["test"] = "python -m unittest discover -s tests -v"
