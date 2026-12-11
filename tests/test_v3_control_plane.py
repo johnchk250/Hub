@@ -160,6 +160,70 @@ class V3ControlPlaneTests(unittest.TestCase):
         payload = json.loads(call_resp["result"]["content"][0]["text"])
         self.assertIn("summary", payload)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only taskbar icon test")
+    def test_desktop_taskbar_identity_and_icon(self):
+        import ctypes
+        from ctypes import wintypes
+        import desktop
+
+        ico_path = config.HUB_ROOT / "assets" / "hub.ico"
+        self.assertTrue(ico_path.exists(), f"Missing icon asset: {ico_path}")
+        self.assertTrue(desktop._set_process_app_user_model_id())
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.CreateWindowExW.argtypes = [
+            wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+        ]
+        user32.CreateWindowExW.restype = wintypes.HWND
+        user32.DestroyWindow.argtypes = [wintypes.HWND]
+        user32.DestroyWindow.restype = wintypes.BOOL
+
+        hwnd = user32.CreateWindowExW(0, "STATIC", "HubIconTest", 0, 0, 0, 10, 10, None, None, None, None)
+        self.assertTrue(hwnd)
+        try:
+            desktop._apply_win32_chrome(hwnd, dark=True, icon_path=ico_path)
+            u32 = desktop._win32_apis()["user32"]
+            WM_GETICON = 0x007F
+            big = u32.SendMessageW(hwnd, WM_GETICON, desktop.ICON_BIG, 0)
+            small = u32.SendMessageW(hwnd, WM_GETICON, desktop.ICON_SMALL, 0)
+            self.assertNotEqual(big, 0)
+            self.assertNotEqual(small, 0)
+
+            ppv = ctypes.c_void_p()
+            hr = desktop._win32_apis()["shell32"].SHGetPropertyStoreForWindow(
+                hwnd, ctypes.byref(desktop._IID_IPROPERTYSTORE), ctypes.byref(ppv)
+            )
+            self.assertEqual(hr, 0)
+            self.assertTrue(ppv.value)
+            vtable_ptr = ctypes.cast(ppv, ctypes.POINTER(ctypes.c_void_p)).contents.value
+            vtable = ctypes.cast(vtable_ptr, ctypes.POINTER(ctypes.c_void_p))
+            get_val = ctypes.WINFUNCTYPE(
+                ctypes.c_long, ctypes.c_void_p,
+                ctypes.POINTER(desktop._PROPERTYKEY), ctypes.POINTER(desktop._PROPVARIANT),
+            )(vtable[5])
+            release_fn = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])
+            ole32 = ctypes.WinDLL("ole32")
+            ole32.PropVariantClear.argtypes = [ctypes.POINTER(desktop._PROPVARIANT)]
+            try:
+                pv = desktop._PROPVARIANT()
+                self.assertGreaterEqual(get_val(ppv, ctypes.byref(desktop._PKEY_APPUSERMODEL_ID), ctypes.byref(pv)), 0)
+                self.assertEqual(pv.vt, desktop.VT_LPWSTR)
+                self.assertEqual(ctypes.wstring_at(pv.pwszVal), desktop.APP_USER_MODEL_ID)
+                ole32.PropVariantClear(ctypes.byref(pv))
+
+                pv_icon = desktop._PROPVARIANT()
+                self.assertGreaterEqual(get_val(ppv, ctypes.byref(desktop._PKEY_APPUSERMODEL_RELAUNCH_ICON), ctypes.byref(pv_icon)), 0)
+                self.assertEqual(pv_icon.vt, desktop.VT_LPWSTR)
+                self.assertEqual(Path(ctypes.wstring_at(pv_icon.pwszVal)).resolve(), ico_path.resolve())
+                ole32.PropVariantClear(ctypes.byref(pv_icon))
+            finally:
+                release_fn(ppv)
+        finally:
+            desktop._release_icon_handles()
+            user32.DestroyWindow(hwnd)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
