@@ -1,1 +1,2 @@
 winotify>=1.1.0
+pywebview>=5.0

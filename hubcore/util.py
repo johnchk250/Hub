@@ -8,6 +8,20 @@ from pathlib import Path
 from . import atomic, config
 
 
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _hidden_flags(force=False):
+    if not _NO_WINDOW:
+        return 0
+    if force:
+        return _NO_WINDOW
+    import sys
+    # Under pythonw.exe (resident desktop shell / watcher), stdout has no console
+    # so any child process without CREATE_NO_WINDOW flashes a black console window.
+    if sys.stdout is None or "pythonw" in str(sys.executable).lower():
+        return _NO_WINDOW
+    return 0
 def state_path():
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     return config.DATA_DIR / "state.json"
@@ -35,43 +49,107 @@ def last_record(section, name):
     return datetime.fromisoformat(raw) if raw else None
 
 
-def run(cmd, cwd=None, shell=None, timeout=None, env=None):
+def run(cmd, cwd=None, shell=None, timeout=None, env=None, operation_id=None):
     run_env = None
     if env:
         import os
         run_env = os.environ.copy()
         run_env.update({str(k): str(v) for k, v in env.items()})
+    from . import operations as _ops
+    if isinstance(cmd, str):
+        cmd_display = cmd
+        use_shell = True if shell is None else shell
+        popen_cmd = cmd
+    else:
+        popen_cmd = [str(c) for c in cmd]
+        cmd_display = " ".join(popen_cmd)
+        use_shell = False if shell is None else shell
+
+    header = f"[hub] $ {cmd_display}"
+    print(header, flush=True)
+    if operation_id:
+        _ops.append_log(operation_id, header)
+
     try:
-        if isinstance(cmd, str):
-            print(f"[hub] $ {cmd}", flush=True)
+        if not operation_id:
             result = subprocess.run(
-                cmd,
-                shell=True if shell is None else shell,
+                popen_cmd,
+                shell=use_shell,
                 cwd=str(cwd) if cwd else None,
                 stdin=subprocess.DEVNULL,
                 timeout=timeout,
                 env=run_env,
+                creationflags=_hidden_flags(),
             )
+            rc = result.returncode
         else:
-            print(f"[hub] $ {' '.join(str(c) for c in cmd)}", flush=True)
-            result = subprocess.run(
-                [str(c) for c in cmd],
-                shell=False if shell is None else shell,
+            proc = subprocess.Popen(
+                popen_cmd,
+                shell=use_shell,
                 cwd=str(cwd) if cwd else None,
                 stdin=subprocess.DEVNULL,
-                timeout=timeout,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
                 env=run_env,
+                creationflags=_hidden_flags(force=True),
             )
+            import threading as _th
+            timed_out = False
+            timer = None
+            if timeout:
+                def _kill():
+                    nonlocal timed_out
+                    timed_out = True
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                timer = _th.Timer(timeout, _kill)
+                timer.daemon = True
+                timer.start()
+            try:
+                if proc.stdout is not None:
+                    for raw_line in proc.stdout:
+                        line = raw_line.rstrip("\r\n")
+                        print(line, flush=True)
+                        _ops.append_log(operation_id, line)
+                rc = proc.wait()
+            finally:
+                if timer:
+                    timer.cancel()
+                if proc.stdout is not None:
+                    try:
+                        proc.stdout.close()
+                    except OSError:
+                        pass
+            if timed_out:
+                msg = f"[hub] command timed out after {timeout}s"
+                print(msg, flush=True)
+                _ops.append_log(operation_id, msg)
+                rc = 124
     except subprocess.TimeoutExpired:
-        print(f"[hub] command timed out after {timeout}s")
+        msg = f"[hub] command timed out after {timeout}s"
+        print(msg, flush=True)
+        if operation_id:
+            _ops.append_log(operation_id, msg)
         return 124
+    except OSError as exc:
+        msg = f"[hub] failed to execute command: {exc}"
+        print(msg, flush=True)
+        if operation_id:
+            _ops.append_log(operation_id, msg)
+        return 127
     try:
         import sys
         sys.stdout.flush()
         sys.stderr.flush()
     except Exception:
         pass
-    return result.returncode
+    return rc
 
 
 
@@ -80,6 +158,8 @@ def capture(cmd, cwd=None):
         out = subprocess.run(
             [str(c) for c in cmd], cwd=str(cwd) if cwd else None,
             capture_output=True, text=True, timeout=20,
+            stdin=subprocess.DEVNULL,
+            creationflags=_hidden_flags(force=True),
         )
         return out.stdout.strip()
     except (subprocess.TimeoutExpired, OSError):
@@ -98,6 +178,57 @@ def git_info(path):
         "commit_date": commit_date or "?",
         "dirty": len(dirty.splitlines()) if dirty else 0,
     }
+
+
+def git_info_extended(path):
+    path = Path(path)
+    if not (path / ".git").exists():
+        return None
+    branch = capture(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=path)
+    log_line = capture(["git", "log", "-1", "--format=%h|%cs|%ct|%s"], cwd=path)
+    commit_hash, commit_date, commit_ts, commit_subject = "", "?", 0, ""
+    if log_line and "|" in log_line:
+        parts = log_line.split("|", 3)
+        commit_hash = parts[0]
+        commit_date = parts[1] if len(parts) > 1 else "?"
+        try:
+            commit_ts = int(parts[2]) if len(parts) > 2 and parts[2] else 0
+        except ValueError:
+            commit_ts = 0
+        commit_subject = parts[3] if len(parts) > 3 else ""
+    dirty_raw = capture(["git", "status", "--porcelain"], cwd=path)
+    dirty_lines = dirty_raw.splitlines() if dirty_raw else []
+    ab = capture(["git", "rev-list", "--left-right", "--count", "HEAD...@{u}"], cwd=path)
+    ahead, behind = 0, 0
+    if ab:
+        ab_parts = ab.split()
+        if len(ab_parts) == 2:
+            try:
+                ahead, behind = int(ab_parts[0]), int(ab_parts[1])
+            except ValueError:
+                pass
+    remote_url = capture(["git", "config", "--get", "remote.origin.url"], cwd=path)
+    return {
+        "branch": branch or "?",
+        "commit_hash": commit_hash,
+        "commit_date": commit_date or "?",
+        "commit_ts": commit_ts,
+        "commit_subject": commit_subject,
+        "dirty": len(dirty_lines),
+        "dirty_sample": dirty_lines[:12],
+        "ahead": ahead,
+        "behind": behind,
+        "remote_url": remote_url,
+    }
+
+
+def tcp_port_open(port, host="127.0.0.1", timeout=0.25):
+    import socket
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True
+    except OSError:
+        return False
 
 
 def sha256(path, chunk=1 << 20):

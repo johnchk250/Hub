@@ -1,11 +1,14 @@
 import os
 import shutil
 import subprocess
+import threading
 import uuid
 import zipfile
 from pathlib import Path
 
 from . import backups, config, locks, operations, util
+
+_op_ctx = threading.local()
 
 
 def _java_env_setup():
@@ -152,19 +155,26 @@ def _task_command(task):
 
 
 def _run_task(task_name, task, proj):
+    operation_id = getattr(_op_ctx, "operation_id", None)
     command, shell, timeout, env, outputs, requires = _task_command(task)
     missing_tools = [str(tool) for tool in requires if shutil.which(str(tool)) is None]
     if missing_tools:
-        print(f"[hub] Missing required commands: {', '.join(missing_tools)}")
+        msg = f"[hub] Missing required commands: {', '.join(missing_tools)}"
+        print(msg)
+        if operation_id:
+            operations.append_log(operation_id, msg)
         return 1
     print(f"[hub] task: {task_name}")
     rc = util.run(command, cwd=proj["path"], shell=shell,
-                  timeout=timeout, env=env)
+                  timeout=timeout, env=env, operation_id=operation_id)
     if rc == 0:
         missing_outputs = [str(output) for output in outputs
                            if not (Path(proj["path"]) / str(output)).exists()]
         if missing_outputs:
-            print(f"[hub] Required task outputs missing: {', '.join(missing_outputs)}")
+            msg = f"[hub] Required task outputs missing: {', '.join(missing_outputs)}"
+            print(msg)
+            if operation_id:
+                operations.append_log(operation_id, msg)
             return 1
     return rc
 
@@ -177,6 +187,7 @@ def _resolve_flutter_dependencies(project_path):
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except OSError as exc:
         print(f"[hub] Flutter dependency resolution failed: {exc}")
@@ -193,57 +204,63 @@ def _resolve_flutter_dependencies(project_path):
 def _run_build_steps(name, proj, apk=False, operation_id=None):
     tasks = proj.get("tasks", {})
     _java_env_setup()
+    prev_op = getattr(_op_ctx, "operation_id", None)
+    _op_ctx.operation_id = operation_id
+    try:
+        if proj.get("type") == "flutter":
+            operations.update(operation_id, phase="dependencies",
+                              message="Resolving Flutter dependencies")
+            rc = _resolve_flutter_dependencies(proj["path"])
+            if rc != 0:
+                return rc
 
-    if proj.get("type") == "flutter":
-        operations.update(operation_id, phase="dependencies",
-                          message="Resolving Flutter dependencies")
-        rc = _resolve_flutter_dependencies(proj["path"])
-        if rc != 0:
-            return rc
-
-    operations.update(operation_id, phase="build", message="Running primary build")
-    if "build" in tasks:
-        rc = _run_task("build", tasks["build"], proj)
-    elif proj.get("type") == "flutter":
-        rc = util.run(["flutter", "build", "windows", "--release", "--no-pub"], cwd=proj["path"])
-    elif proj.get("type") == "pyinstaller":
-        script_name = proj.get("build_script", "Build-Windows-EXE.ps1")
-        script = Path(proj["path"]) / script_name
-        if not script.exists():
-            print(f"[hub] Build script missing: {script}")
-            return 1
-        rc = util.run([
-            "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
-        ], cwd=proj["path"])
-    else:
-        print(f"[hub] No build task or supported type configured for {name}.")
-        return 1
-    if rc != 0:
-        return rc
-
-    if apk:
-        operations.update(operation_id, phase="build-apk",
-                          message="Running additional Android build")
-        apk_task = tasks.get("build:apk") or tasks.get("build_apk")
-        if apk_task:
-            rc = _run_task("build:apk", apk_task, proj)
+        operations.update(operation_id, phase="build", message="Running primary build")
+        if "build" in tasks:
+            rc = _run_task("build", tasks["build"], proj)
         elif proj.get("type") == "flutter":
-            rc = util.run(["flutter", "build", "apk", "--release", "--no-pub"], cwd=proj["path"])
+            rc = util.run(["flutter", "build", "windows", "--release", "--no-pub"],
+                          cwd=proj["path"], operation_id=operation_id)
+        elif proj.get("type") == "pyinstaller":
+            script_name = proj.get("build_script", "Build-Windows-EXE.ps1")
+            script = Path(proj["path"]) / script_name
+            if not script.exists():
+                print(f"[hub] Build script missing: {script}")
+                return 1
+            rc = util.run([
+                "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+            ], cwd=proj["path"], operation_id=operation_id)
         else:
-            print(f"[hub] {name} has no Android build task; primary build completed.")
-            rc = 0
+            print(f"[hub] No build task or supported type configured for {name}.")
+            return 1
         if rc != 0:
             return rc
 
-    operations.update(operation_id, phase="deploy", message="Deploying verified release")
-    deploy_task = tasks.get("deploy")
-    if deploy_task:
-        rc = _run_task("deploy", deploy_task, proj)
-        if rc != 0:
-            return rc
-    elif proj.get("deploy_dir") and proj.get("build_output"):
-        return _deploy(name, proj, proj["deploy_dir"])
-    return 0
+        if apk:
+            operations.update(operation_id, phase="build-apk",
+                              message="Running additional Android build")
+            apk_task = tasks.get("build:apk") or tasks.get("build_apk")
+            if apk_task:
+                rc = _run_task("build:apk", apk_task, proj)
+            elif proj.get("type") == "flutter":
+                rc = util.run(["flutter", "build", "apk", "--release", "--no-pub"],
+                              cwd=proj["path"], operation_id=operation_id)
+            else:
+                print(f"[hub] {name} has no Android build task; primary build completed.")
+                rc = 0
+            if rc != 0:
+                return rc
+
+        operations.update(operation_id, phase="deploy", message="Deploying verified release")
+        deploy_task = tasks.get("deploy")
+        if deploy_task:
+            rc = _run_task("deploy", deploy_task, proj)
+            if rc != 0:
+                return rc
+        elif proj.get("deploy_dir") and proj.get("build_output"):
+            return _deploy(name, proj, proj["deploy_dir"])
+        return 0
+    finally:
+        _op_ctx.operation_id = prev_op
 
 
 def build(name, apk=False):

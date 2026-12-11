@@ -179,6 +179,53 @@ def _startup_cmd_path():
     return startup / "HubWatcher.cmd"
 
 
+def _warmup_cmd_path():
+    startup = Path(os.environ["APPDATA"]) / \
+        "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+    return startup / "HubWarmup.vbs"
+
+
+def install_warmup():
+    root = Path(__file__).resolve().parent.parent
+    launcher = root / "HubLauncher.exe"
+    vbs_path = _warmup_cmd_path()
+    vbs_path.parent.mkdir(parents=True, exist_ok=True)
+    # Remove any legacy .cmd warmup that could flash a console on login
+    (vbs_path.parent / "HubWarmup.cmd").unlink(missing_ok=True)
+    if launcher.exists():
+        cmd = f'"""{launcher}"" --minimized"'
+    else:
+        pythonw = Path(sys.executable).parent / "pythonw.exe"
+        cmd = f'"""{pythonw}"" ""{root / "desktop.py"}"" --minimized"'
+    body = (
+        'Set sh = CreateObject("WScript.Shell")\r\n'
+        f'sh.Run {cmd}, 0, False\r\n'
+    )
+    atomic.write_text(vbs_path, body)
+    print(f"[hub] Silent login warmup installed: {vbs_path}")
+    print("[hub] Hub v3 will pre-warm silently in the tray on Windows login with zero console flash.")
+    return 0
+
+
+def uninstall_warmup():
+    removed = False
+    for p in (_warmup_cmd_path(), _warmup_cmd_path().parent / "HubWarmup.cmd"):
+        if p.exists():
+            p.unlink()
+            removed = True
+    print("[hub] Login warmup removed." if removed else "[hub] Login warmup was not installed.")
+    return 0
+
+
+def warmup_status():
+    from . import server
+    installed = _warmup_cmd_path().exists()
+    daemon = server.read_running_daemon()
+    print(f"Startup warmup: {'yes' if installed else 'no'}")
+    print(f"Resident host:  {'running (pid ' + str(daemon['pid']) + ', port ' + str(daemon['port']) + ')' if daemon else 'not running'}")
+    return 0
+
+
 def install_task():
     pythonw = Path(sys.executable).parent / "pythonw.exe"
     entry = Path(__file__).resolve().parent.parent / "watcher_entry.py"
@@ -210,7 +257,11 @@ def start_detached():
     _stop_path().unlink(missing_ok=True)
     pythonw = Path(sys.executable).parent / "pythonw.exe"
     entry = Path(__file__).resolve().parent.parent / "watcher_entry.py"
-    subprocess.Popen([str(pythonw), str(entry)], close_fds=True)
+    subprocess.Popen(
+        [str(pythonw), str(entry)],
+        close_fds=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
     print("[hub] Watcher started in background.")
     return 0
 

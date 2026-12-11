@@ -4,7 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from hubcore import atomic, backups, bootstrap, builds, config, diagnostics, healthsync, operations, scheduler, status, taskengine, watcher
+from hubcore import atomic, backups, bootstrap, builds, catalog, config, diagnostics, healthsync, mcp_server, operations, scheduler, server, status, taskengine, util, watcher
+from hubcore.adapters import refresh_all
 
 
 def main():
@@ -54,7 +55,35 @@ def main():
     p_h.add_argument("--ignored", action="store_true",
                      help="List ignored docs instead of pending (with --json: as JSON)")
 
-    p_g = sub.add_parser("gui", help="Launch the native Hub GUI")
+    p_g = sub.add_parser("gui", help="Launch the Hub v3 desktop control center (instant wake)")
+    p_g.add_argument("--legacy", action="store_true", help="Launch legacy WinForms HubGui.exe")
+    p_g.add_argument("--minimized", action="store_true", help="Start warm in background without stealing focus")
+    p_g.add_argument("--view", default="", help="Optional initial view (home, projects, vaults, queues, knowledge, activity, settings)")
+
+    p_srv = sub.add_parser("serve", help="Run the Hub v3 local web server headlessly")
+    p_srv.add_argument("--port", type=int, default=None)
+    p_srv.add_argument("--open", action="store_true", help="Open in default browser")
+
+    p_disc = sub.add_parser("discover", help="List all discovered and configured projects across workspace")
+    p_disc.add_argument("--refresh", action="store_true")
+    p_disc.add_argument("--json", action="store_true")
+
+    p_search = sub.add_parser("search", help="Instant FTS5 search across projects, handoffs, HTML tools, vaults, and apps")
+    p_search.add_argument("query", nargs="+")
+    p_search.add_argument("--json", action="store_true")
+
+    p_vaults = sub.add_parser("vaults", help="Show data vaults, backup freshness SLAs, and drive headroom")
+    p_vaults.add_argument("--refresh", action="store_true")
+    p_vaults.add_argument("--json", action="store_true")
+
+    p_inbox = sub.add_parser("inbox", help="Show unified prioritized workstation Action Inbox")
+    p_inbox.add_argument("--refresh", action="store_true")
+    p_inbox.add_argument("--json", action="store_true")
+
+    p_ref = sub.add_parser("refresh", help="Refresh Hub v3 SQLite catalog from all adapters")
+    p_ref.add_argument("adapters", nargs="*", help="Optional adapter IDs to refresh")
+
+    sub.add_parser("mcp", help="Run read-only local MCP JSON-RPC stdio server for AI agents")
 
     p_open = sub.add_parser("open", help="Launch an app (keyring, pocket, chatgpt...)")
     p_open.add_argument("app", nargs="?", default=None,
@@ -105,6 +134,9 @@ def main():
 
     p_w = sub.add_parser("watch", help="Health-doc watcher service")
     p_w.add_argument("action", choices=["install", "uninstall", "start", "stop", "status"])
+
+    p_warm = sub.add_parser("warmup", help="Resident Hub v3 login warmup (for ~15ms instant open)")
+    p_warm.add_argument("action", choices=["install", "uninstall", "status"])
 
     args = parser.parse_args()
 
@@ -196,12 +228,100 @@ def main():
                 print(e)
         return 0
     if args.cmd == "gui":
-        exe = Path(__file__).resolve().parent / "HubGui.exe"
-        if exe.exists():
-            subprocess.Popen([str(exe)], close_fds=True)
-        else:
-            print(f"[hub] GUI not built yet: {exe} not found.")
+        root = Path(__file__).resolve().parent
+        if args.legacy:
+            exe = root / "HubGui.exe"
+            if exe.exists():
+                subprocess.Popen([str(exe)], close_fds=True)
+            else:
+                print(f"[hub] Legacy GUI not found: {exe}")
+            return 0
+        # Instant wake if Hub v3 desktop shell is already resident!
+        if not args.minimized and server.wake_running_daemon(args.view):
+            return 0
+        launcher = root / "HubLauncher.exe"
+        if launcher.exists() and not args.minimized and not args.view:
+            subprocess.Popen([str(launcher)], close_fds=True)
+            return 0
+        pythonw = Path(sys.executable).parent / "pythonw.exe"
+        py_exec = str(pythonw) if pythonw.exists() else sys.executable
+        cmd = [py_exec, str(root / "desktop.py")]
+        if args.minimized:
+            cmd.append("--minimized")
+        if args.view:
+            cmd.extend(["--view", args.view])
+        subprocess.Popen(cmd, close_fds=True)
         return 0
+    if args.cmd == "serve":
+        return server.serve_forever(port=args.port, open_browser=args.open)
+    if args.cmd == "refresh":
+        res = refresh_all(only=args.adapters or None)
+        for r in sorted(res, key=lambda x: x["id"]):
+            print(f"  [{r['status']:<5}] {r['id']:<11} {r['duration_ms']:>4}ms  {r.get('summary') or r.get('error', '')}")
+        return 0 if all(r["status"] == "ok" for r in res) else 1
+    if args.cmd == "discover":
+        if args.refresh or not catalog.has_cached_data():
+            refresh_all(only=["projects"])
+        projects = catalog.list_projects()
+        if args.json:
+            print(json.dumps(projects, indent=2))
+        else:
+            print(f"{'PROJECT':<26} {'DOMAIN':<10} {'STACK':<15} {'GIT':<18} {'DRIFT':<6} {'BACKUP'}")
+            print("-" * 92)
+            for p in projects:
+                git_s = f"{p['branch']}{'*'+str(p['dirty']) if p['dirty'] else ''}" if p["is_repo"] else "(no git)"
+                drift = "DRIFT" if p["deploy_drift"] else "-"
+                tag = "" if p["configured"] else " (auto)"
+                print(f"{(p['name'] + tag)[:26]:<26} {p['domain']:<10} {p['stack']:<15} {git_s:<18} {drift:<6} {p['last_backup']}")
+        return 0
+    if args.cmd == "search":
+        if not catalog.has_cached_data():
+            refresh_all()
+        q = " ".join(args.query)
+        res = catalog.search_all(q)
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            for section in ("projects", "knowledge", "vaults", "services", "inbox"):
+                rows = res.get(section) or []
+                if not rows:
+                    continue
+                print(f"\n[{section.upper()}] ({len(rows)})")
+                for r in rows[:10]:
+                    label = r.get("title") or r.get("name") or r.get("id")
+                    sub_txt = r.get("rel_display") or r.get("path") or r.get("detail") or ""
+                    print(f"  - {label}  |  {sub_txt}")
+        return 0
+    if args.cmd == "vaults":
+        if args.refresh or not catalog.has_cached_data():
+            refresh_all(only=["vaults", "cloudsync", "conduit"])
+        data = {"vaults": catalog.list_vaults(), "drives": catalog.list_drives(), "pipelines": catalog.list_pipelines()}
+        if args.json:
+            print(json.dumps(data, indent=2))
+        else:
+            print("DRIVES:")
+            for d in data["drives"]:
+                print(f"  {d['letter']}:  {util.human_size(d['free_bytes'])} free / {util.human_size(d['total_bytes'])} ({d['pct_used']}% used) [{d['status']}]")
+            print("\nVAULTS:")
+            for v in data["vaults"]:
+                print(f"  [{v['status']:<7}] {v['name']:<32} {v['latest_write']:<17} {v['detail']}")
+        return 0
+    if args.cmd == "inbox":
+        if args.refresh or not catalog.has_cached_data():
+            refresh_all()
+        items = catalog.list_inbox()
+        if args.json:
+            print(json.dumps(items, indent=2))
+        else:
+            if not items:
+                print("Inbox clear — no items need attention.")
+            for a in items:
+                print(f"  [{a['severity'].upper():<8}] ({a['domain']}) {a['title']}")
+                if a.get("detail"):
+                    print(f"             {a['detail']}")
+        return 0
+    if args.cmd == "mcp":
+        return mcp_server.run_stdio()
     if args.cmd == "open":
         if not args.app:
             status.list_apps()
@@ -312,6 +432,13 @@ def main():
             "start": watcher.start_detached,
             "stop": watcher.stop,
             "status": watcher.task_status,
+        }
+        return actions[args.action]()
+    if args.cmd == "warmup":
+        actions = {
+            "install": watcher.install_warmup,
+            "uninstall": watcher.uninstall_warmup,
+            "status": watcher.warmup_status,
         }
         return actions[args.action]()
     return 0

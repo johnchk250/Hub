@@ -35,6 +35,7 @@ htmlcov/
 
 # .NET / C# Build Artifacts
 HubGui.exe
+HubLauncher.exe
 *.pdb
 *.obj
 bin/

@@ -1,9 +1,49 @@
 {
-  "config_version": 2,
+  "config_version": 3,
   "variables": {
     "DEV_ROOT": "D:\\Developer",
     "MEGA_ROOT": "D:\\Documents\\MEGA\\Documents",
     "APPS_ROOT": "D:\\Developer\\Apps"
+  },
+  "discovery": {
+    "roots": [
+      "${DEV_ROOT}\\Projects"
+    ],
+    "ignore": []
+  },
+  "ports": {
+    "chp_3d": 8765,
+    "shift_issues": 8766,
+    "hub_daemon": 8770
+  },
+  "knowledge": {
+    "mode": "strict",
+    "items": [
+      {
+        "title": "Shift Open Issues",
+        "kind": "html_tool",
+        "domain": "work",
+        "path": "${DEV_ROOT}\\Projects\\Shift Open issue\\Shift_Open_Issues.html"
+      },
+      {
+        "title": "Shift Rota 2026",
+        "kind": "html_tool",
+        "domain": "work",
+        "path": "${MEGA_ROOT}\\Projects and Tools\\Apps and Calculators\\Shift Rota 2026.html"
+      },
+      {
+        "title": "Tax Calculator BIFPCL",
+        "kind": "html_tool",
+        "domain": "personal",
+        "path": "${MEGA_ROOT}\\Projects and Tools\\Apps and Calculators\\Tax Calculator BIFPCL.html"
+      },
+      {
+        "title": "Master Data Copy Hub",
+        "kind": "html_tool",
+        "domain": "personal",
+        "path": "${MEGA_ROOT}\\Projects and Tools\\Apps and Calculators\\Master Data Copy Hub.html"
+      }
+    ]
   },
   "projects": {
     "conduit": {
@@ -30,10 +70,14 @@
       }
     },
     "finance": {
-      "path": "${DEV_ROOT}\\Projects\\Finance OS Source",
+      "path": "${DEV_ROOT}\\Projects\\Finance OS",
       "type": "flutter",
+      "deploy_dir": "${APPS_ROOT}\\FinanceOS",
+      "deploy_exe": "finance_os_synced.exe",
+      "build_output": "build\\windows\\x64\\runner\\Release",
       "tasks": {
-        "build": "flutter build windows --release --no-pub"
+        "build": "dart run tool/build_portal.dart && flutter build windows --release --no-pub",
+        "build:apk": "flutter build apk --release --no-pub"
       }
     }
   },
@@ -50,7 +94,7 @@
   "health_watch_dir": "${MEGA_ROOT}\\Health",
   "fhh_vault_medical_files": "%LOCALAPPDATA%\\FamilyHealthHub\\medical_files",
   "fhh_data_home": "%LOCALAPPDATA%\\FamilyHealthHub",
-  "cloud_sync_dir": "D:\\Softwares\\Apps\\Cloud sync",
+  "cloud_sync_dir": "${DEV_ROOT}\\Projects\\Cloud Sync",
   "cloud_sync_script": "cloud_sync.py",
   "watch_interval_seconds": 8,
   "routines": {
@@ -76,7 +120,7 @@
       "target": "%USERPROFILE%\\.config\\opencode\\KeyRing.exe"
     },
     "pocket": {
-      "target": "${MEGA_ROOT}\\Recovery and Backups\\Credentials and API Keys\\API Key Pocket.exe"
+      "target": "${MEGA_ROOT}\\Recovery and Backups\\Credentials, Keys and Contacts\\API Key Pocket.exe"
     },
     "antigravity": {
       "target": "%USERPROFILE%\\Desktop\\Antigravity.lnk"
@@ -85,10 +129,13 @@
       "target": "%USERPROFILE%\\Desktop\\ChatGPT.lnk"
     },
     "opencode": {
-      "target": "%USERPROFILE%\\Desktop\\OpenCode.lnk"
+      "target": "%APPDATA%\\npm\\opencode.cmd"
     },
     "conduit": {
       "target": "${APPS_ROOT}\\Release\\conduit.exe"
+    },
+    "finance": {
+      "target": "${APPS_ROOT}\\FinanceOS\\finance_os_synced.exe"
     },
     "fhh": {
       "target": "%LOCALAPPDATA%\\Programs\\FamilyHealthHub\\.venv\\Scripts\\pythonw.exe",
@@ -96,6 +143,15 @@
     },
     "cloudsync": {
       "target": "%USERPROFILE%\\Desktop\\Cloud Sync.lnk"
+    },
+    "batterypulse": {
+      "target": "%USERPROFILE%\\Desktop\\BatteryPulse.lnk"
+    },
+    "videocut": {
+      "target": "%USERPROFILE%\\Desktop\\VideoCut Joiner.lnk"
+    },
+    "videounifier": {
+      "target": "%USERPROFILE%\\Desktop\\VideoUnifier.lnk"
     }
   }
 }

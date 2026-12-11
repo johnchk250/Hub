@@ -1,4 +1,5 @@
 import json
+import queue
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -9,6 +10,37 @@ from . import config
 
 _schema_lock = threading.Lock()
 _schema_ready_path = None
+_sub_lock = threading.Lock()
+_subscribers: list[queue.Queue] = []
+
+
+def subscribe():
+    q = queue.Queue(maxsize=500)
+    with _sub_lock:
+        _subscribers.append(q)
+    return q
+
+
+def unsubscribe(q):
+    with _sub_lock:
+        try:
+            _subscribers.remove(q)
+        except ValueError:
+            pass
+
+
+def publish_event(event):
+    with _sub_lock:
+        targets = list(_subscribers)
+    for q in targets:
+        try:
+            q.put_nowait(event)
+        except queue.Full:
+            try:
+                q.get_nowait()
+                q.put_nowait(event)
+            except Exception:
+                pass
 
 
 def db_path():
@@ -88,6 +120,14 @@ def start(kind, *, project=None, task=None, request=None):
         con.execute("UPDATE operations SET log_path=? WHERE id=?",
                     (str(log_path), operation_id))
     append_log(operation_id, f"START {kind}" + (f" {project}" if project else ""))
+    publish_event({
+        "type": "op_start",
+        "operation_id": operation_id,
+        "kind": kind,
+        "project": project,
+        "task": task,
+        "started_at": started,
+    })
     return operation_id
 
 
@@ -110,6 +150,12 @@ def update(operation_id, *, phase=None, message=None):
         con.execute(f"UPDATE operations SET {', '.join(fields)} WHERE id=?", values)
     if message:
         append_log(operation_id, message)
+    publish_event({
+        "type": "op_update",
+        "operation_id": operation_id,
+        "phase": phase,
+        "message": message,
+    })
 
 
 def finish(operation_id, exit_code, message=None):
@@ -135,6 +181,14 @@ def finish(operation_id, exit_code, message=None):
              int(exit_code), message, operation_id),
         )
     append_log(operation_id, f"FINISH exit={exit_code}" + (f" {message}" if message else ""))
+    publish_event({
+        "type": "op_finish",
+        "operation_id": operation_id,
+        "status": status,
+        "exit_code": int(exit_code),
+        "duration_ms": duration_ms,
+        "message": message,
+    })
 
 
 def append_log(operation_id, message):
@@ -142,8 +196,15 @@ def append_log(operation_id, message):
         return
     path = _log_path(operation_id)
     timestamp = datetime.now().isoformat(timespec="seconds")
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(f"{timestamp} {message}\n")
+    text = str(message).rstrip("\r\n")
+    with open(path, "a", encoding="utf-8", errors="replace") as f:
+        f.write(f"{timestamp} {text}\n")
+    publish_event({
+        "type": "op_log",
+        "operation_id": operation_id,
+        "timestamp": timestamp,
+        "line": text,
+    })
 
 
 def recent(limit=25, *, project=None):

@@ -51,7 +51,7 @@ def run_project_task(project_name, task_name):
             operations.update(operation_id, phase="run",
                               message=f"Running task {task_name}")
             rc = util.run(command, cwd=project["path"], shell=shell,
-                          timeout=timeout, env=env)
+                          timeout=timeout, env=env, operation_id=operation_id)
             if rc == 0:
                 missing_outputs = [
                     output for output in outputs

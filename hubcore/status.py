@@ -220,7 +220,7 @@ def sync(apply=False):
     if apply:
         cmd.append("--apply")
     operations.update(operation_id, phase="sync")
-    rc = util.run(cmd, cwd=cfg["cloud_sync_dir"])
+    rc = util.run(cmd, cwd=cfg["cloud_sync_dir"], operation_id=operation_id)
     if rc == 0:
         util.record("syncs", "cloud")
     operations.finish(operation_id, rc)

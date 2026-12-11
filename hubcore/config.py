@@ -11,7 +11,7 @@ DATA_DIR = Path(os.environ.get(
     "HUB_DATA_DIR",
     str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Hub"),
 ))
-CONFIG_VERSION = 2
+CONFIG_VERSION = 3
 
 _cache = None
 
@@ -217,6 +217,48 @@ def load(reload=False):
                 app["target"] = _expand_path(app["target"], vars_dict)
             if "args" in app:
                 app["args"] = [_resolve_vars(str(a), vars_dict) for a in app["args"]]
+
+        if isinstance(raw.get("discovery"), dict):
+            disc = dict(raw["discovery"])
+            if isinstance(disc.get("roots"), list):
+                disc["roots"] = [_expand_path(r, vars_dict) for r in disc["roots"]]
+            raw["discovery"] = disc
+        if isinstance(raw.get("knowledge_roots"), list):
+            raw["knowledge_roots"] = [_expand_path(r, vars_dict) for r in raw["knowledge_roots"]]
+        if isinstance(raw.get("knowledge"), dict):
+            kcfg = dict(raw["knowledge"])
+            if isinstance(kcfg.get("items"), list):
+                expanded_items = []
+                for it in kcfg["items"]:
+                    if isinstance(it, dict):
+                        copy_it = dict(it)
+                        if "path" in copy_it:
+                            copy_it["path"] = _expand_path(copy_it["path"], vars_dict)
+                        expanded_items.append(copy_it)
+                kcfg["items"] = expanded_items
+            raw["knowledge"] = kcfg
+        if isinstance(raw.get("workstation_modes"), dict):
+            expanded_modes = {}
+            for mname, mcfg in raw["workstation_modes"].items():
+                if isinstance(mcfg, dict):
+                    item = dict(mcfg)
+                    if "target" in item:
+                        item["target"] = _expand_path(item["target"], vars_dict)
+                    if "args" in item and isinstance(item["args"], list):
+                        item["args"] = [_resolve_vars(str(a), vars_dict) for a in item["args"]]
+                    expanded_modes[mname] = item
+                else:
+                    expanded_modes[mname] = mcfg
+            raw["workstation_modes"] = expanded_modes
+        if isinstance(raw.get("vaults"), dict):
+            expanded_vaults = {}
+            for vname, vcfg in raw["vaults"].items():
+                if isinstance(vcfg, dict):
+                    item = dict(vcfg)
+                    if "path" in item:
+                        item["path"] = _expand_path(item["path"], vars_dict)
+                    expanded_vaults[vname] = item
+            raw["vaults"] = expanded_vaults
 
         _cache = raw
     return _cache

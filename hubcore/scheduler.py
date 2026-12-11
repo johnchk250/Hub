@@ -29,7 +29,10 @@ def install(name, at_time):
         "schtasks", "/Create", "/F", "/TN", _task_name(name),
         "/TR", action, "/SC", "DAILY", "/ST", at_time,
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(
+        cmd, capture_output=True, text=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
     if result.returncode == 0:
         print(f"[hub] Scheduled routine {name} daily at {at_time}.")
     else:
@@ -42,6 +45,7 @@ def remove(name):
     result = subprocess.run(
         ["schtasks", "/Delete", "/F", "/TN", _task_name(name)],
         capture_output=True, text=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if result.returncode == 0:
         print(f"[hub] Removed schedule for {name}.")
@@ -54,6 +58,7 @@ def list_schedules():
     result = subprocess.run(
         ["schtasks", "/Query", "/FO", "CSV", "/V"],
         capture_output=True, text=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if result.returncode != 0:
         print(f"[hub] Schedule query failed: {result.stderr.strip()}")
