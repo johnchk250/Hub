@@ -88,7 +88,7 @@
   "keep_releases": 3,
   "backup_sensitive_policy": "warn",
   "backup_excludes": [
-    ".git", "build", ".dart_tool", ".venv", "venv", "__pycache__",
+    ".git", "build", ".dart_tool", "ephemeral", ".venv", "venv", "__pycache__",
     "dist", ".buildvenv", "node_modules", ".cloud_sync_trash", ".gradle"
   ],
   "health_watch_dir": "${MEGA_ROOT}\\Health",

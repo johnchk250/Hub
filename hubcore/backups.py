@@ -10,7 +10,8 @@ from . import config, locks, operations, util
 
 
 DEFAULT_SENSITIVE_PATTERNS = (
-    ".env", ".env.*", "*.pem", "*.p12", "*.pfx", "*.key",
+    ".env", ".env.*", "*.pem", "*.p12", "*.pfx", "*.key", "*.keystore", "*.jks",
+    "key.properties", "keystore.properties",
     "id_rsa", "id_ed25519", "credentials.json", "secrets.json",
 )
 
