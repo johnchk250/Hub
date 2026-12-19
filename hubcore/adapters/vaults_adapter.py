@@ -105,7 +105,6 @@ def collect(cfg: dict) -> dict:
         ("my-expense", "My Expense Android Backups", backup_root / "My Expense", "personal", "read-only-external", 14, 2),
         ("aegis-2fa", "Aegis 2FA Backups", backup_root / "Aegis", "personal", "read-only-external", 30, 2),
         ("bitwarden-recovery", "Bitwarden Encrypted Export", mega_root / "Recovery and Backups" / "Account Recovery and Vaults", "personal", "read-only-external", 90, 2),
-        ("hub-archives", "Hub Source Archives", backup_root / cfg.get("archive_dirname", "Hub Archives"), "dev", "hub-managed", 0, 3),
         ("backup-feeder", "Cloud Sync Feeder Queue", Path(r"D:\Documents\Backup Feeder"), "personal", "staging", 0, 3),
         ("chp-plant-db", "CHP Plant Evidence DB", dev_root / "Projects" / "CHP-Knowledge-Builder 3D" / "data" / "plant", "work", "read-only-external", 0, 2),
         ("chp-staging", "CHP Desktop Staging Inbox", desktop / "Staging files", "work", "staging", 0, 2),
@@ -194,8 +193,8 @@ def collect(cfg: dict) -> dict:
                 "category": "backup",
                 "title": f"{name}: last write {latest_age}" if ref_ts else f"{name}: empty",
                 "detail": f"Latest: {latest_name} ({latest_str}) · {sla_days}d cadence" if ref_ts else str(path),
-                "action_type": "backup" if vid == "hub-archives" else "open_folder",
-                "action_payload": {"project": "all"} if vid == "hub-archives" else {"path": str(path)},
+                "action_type": "open_folder",
+                "action_payload": {"path": str(path)},
             })
 
         vaults.append({

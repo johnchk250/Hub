@@ -104,6 +104,13 @@ class V3ControlPlaneTests(unittest.TestCase):
         self.assertEqual(len(res["knowledge"]), 1)
         self.assertEqual(res["knowledge"][0]["id"], "k1")
 
+    def test_vaults_adapter_excludes_hub_source_archives(self):
+        from hubcore.adapters import vaults_adapter
+
+        snap = vaults_adapter.collect(config.load())
+        vault_ids = {v["id"] for v in snap["vaults"]}
+        self.assertNotIn("hub-archives", vault_ids)
+
     def test_http_server_auth_and_inline_boot_hydration(self):
         catalog.save_adapter_snapshot("projects", {"projects": [], "summary": "ok"}, 1)
         srv = server.create_server(0)
