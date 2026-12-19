@@ -180,9 +180,10 @@ def _run_task(task_name, task, proj):
 
 
 def _resolve_flutter_dependencies(project_path):
+    flutter_bin = shutil.which("flutter") or "flutter"
     try:
         result = subprocess.run(
-            ["flutter", "pub", "get"],
+            [flutter_bin, "pub", "get"],
             cwd=str(project_path),
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -218,7 +219,7 @@ def _run_build_steps(name, proj, apk=False, operation_id=None):
         if "build" in tasks:
             rc = _run_task("build", tasks["build"], proj)
         elif proj.get("type") == "flutter":
-            rc = util.run(["flutter", "build", "windows", "--release", "--no-pub"],
+            rc = util.run([shutil.which("flutter") or "flutter", "build", "windows", "--release", "--no-pub"],
                           cwd=proj["path"], operation_id=operation_id)
         elif proj.get("type") == "pyinstaller":
             script_name = proj.get("build_script", "Build-Windows-EXE.ps1")
@@ -242,7 +243,7 @@ def _run_build_steps(name, proj, apk=False, operation_id=None):
             if apk_task:
                 rc = _run_task("build:apk", apk_task, proj)
             elif proj.get("type") == "flutter":
-                rc = util.run(["flutter", "build", "apk", "--release", "--no-pub"],
+                rc = util.run([shutil.which("flutter") or "flutter", "build", "apk", "--release", "--no-pub"],
                               cwd=proj["path"], operation_id=operation_id)
             else:
                 print(f"[hub] {name} has no Android build task; primary build completed.")

@@ -111,6 +111,40 @@ class V3ControlPlaneTests(unittest.TestCase):
         vault_ids = {v["id"] for v in snap["vaults"]}
         self.assertNotIn("hub-archives", vault_ids)
 
+    def test_fhh_deploy_drift_checks_full_installed_tree(self):
+        import os
+        from unittest import mock
+        from hubcore.adapters import projects_adapter
+
+        fake_local = self.root / "localappdata"
+        inst = fake_local / "Programs" / "FamilyHealthHub"
+        (inst / "services").mkdir(parents=True)
+        (inst / "desktop.py").write_text("# old launcher\n", encoding="utf-8")
+        (inst / "services" / "mirror.py").write_text("# updated runtime\n", encoding="utf-8")
+
+        repo = self.root / "projects" / "FamilyHealthHub"
+        (repo / "services").mkdir(parents=True)
+        (repo / "tests").mkdir(parents=True)
+        (repo / "desktop.py").write_text("# old launcher\n", encoding="utf-8")
+        (repo / "services" / "mirror.py").write_text("# updated runtime\n", encoding="utf-8")
+        (repo / "tests" / "test_mirror.py").write_text("# test file\n", encoding="utf-8")
+
+        # Make desktop.py old, installed mirror.py fresh, and repo test file even newer.
+        os.utime(inst / "desktop.py", (1_700_000_000, 1_700_000_000))
+        os.utime(repo / "desktop.py", (1_700_000_000, 1_700_000_000))
+        os.utime(repo / "services" / "mirror.py", (1_700_500_000, 1_700_500_000))
+        os.utime(inst / "services" / "mirror.py", (1_700_500_000, 1_700_500_000))
+        os.utime(repo / "tests" / "test_mirror.py", (1_700_900_000, 1_700_900_000))
+
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(fake_local)}):
+            dep_path, dep_ts = projects_adapter._find_deploy_binary({}, repo)
+            code_ts = projects_adapter._latest_code_mtime(repo, "familyhealthhub")
+
+        self.assertEqual(Path(dep_path), inst / "desktop.py")
+        self.assertAlmostEqual(dep_ts, 1_700_500_000, delta=2)
+        self.assertAlmostEqual(code_ts, 1_700_500_000, delta=2)
+        self.assertFalse(code_ts > dep_ts + 120)
+
     def test_http_server_auth_and_inline_boot_hydration(self):
         catalog.save_adapter_snapshot("projects", {"projects": [], "summary": "ok"}, 1)
         srv = server.create_server(0)

@@ -288,7 +288,7 @@
                     ${p.is_repo ? `<span class="pill ${p.dirty ? "warn" : "ok"}">${esc(p.branch)}${p.dirty ? " *" + p.dirty : ""}</span>` : `<span class="pill">no git</span>`}
                     ${p.deploy_drift ? `<span class="pill warn" title="Source code or uncommitted edits are newer than deployed build (${esc(p.deploy_mtime || "unknown")})">deploy drift</span>` : ""}
                   </div>
-                  <div class="row-sub">${esc(p.stack)} · build ${esc(p.last_build)} · backup ${esc(p.last_backup)}</div>
+                  <div class="row-sub">${esc(p.stack)} · build ${esc(p.last_build)}${p.last_backup && p.last_backup !== "never" ? ` · backup ${esc(p.last_backup)}` : ""}</div>
                 </div>
                 <div class="row-actions" onclick="event.stopPropagation()">
                   <button class="btn sm" onclick="window.__hubOpen({path:'${esc(p.path.replace(/\\/g, "\\\\"))}', reveal:true})">Folder</button>
@@ -375,7 +375,7 @@
             </div>
             <div class="proj-meta">
               <span>Build: <strong>${esc(p.last_build)}</strong></span>
-              <span>Backup: <strong>${esc(p.last_backup)}</strong></span>
+              ${p.last_backup && p.last_backup !== "never" ? `<span>Backup: <strong>${esc(p.last_backup)}</strong></span>` : ""}
               ${p.cache_bytes > 5 * 1024 * 1024 ? `<span>Cache: ${humanSize(p.cache_bytes)}</span>` : ""}
               ${(p.ports || []).length ? `<span class="mono">:${p.ports.join(", :")}</span>` : ""}
             </div>

@@ -16,7 +16,7 @@ CACHE_DIR_NAMES = {
 
 CODE_SKIP_DIRS = CACHE_DIR_NAMES | {
     ".git", ".vscode", ".idea", "shots", "screenshots",
-    "docs", "release", "releases", ".github",
+    "docs", "release", "releases", ".github", "test", "tests",
 }
 
 CODE_EXTS = {
@@ -143,8 +143,19 @@ def _find_deploy_binary(proj_cfg: dict, path: Path) -> tuple[str, float]:
     slug = _slug(path.name)
     candidates = []
     if slug == "familyhealthhub":
-        local = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "FamilyHealthHub" / "desktop.py"
-        candidates.append(local)
+        local_dir = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "FamilyHealthHub"
+        local_entry = local_dir / "desktop.py"
+        if local_entry.exists():
+            # FHH runs as an installed Python tree, so its deployed freshness is
+            # the newest runtime code file in the install dir (not just desktop.py).
+            newest = _latest_code_mtime(local_dir, slug)
+            if not newest:
+                try:
+                    newest = local_entry.stat().st_mtime
+                except OSError:
+                    newest = 0.0
+            return str(local_entry), newest
+        return "", 0.0
     elif slug == "hub":
         candidates.append(path / "HubLauncher.exe")
         candidates.append(path / "HubGui.exe")
